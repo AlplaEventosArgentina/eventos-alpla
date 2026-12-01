@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b2a41">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Escanear · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+</head>
+<body class="escaneo">
+  <header id="encabezado"></header>
+
+  <main>
+    <div class="cabecera-escaneo">
+      <h1 id="nombreEvento">Escanear QR</h1>
+      <span class="contador-ingreso" id="contador"></span>
+    </div>
+    <div id="mensaje" class="mensaje oculto" role="status"></div>
+
+    <!-- ===== Antes de empezar ===== -->
+    <section class="panel" id="panelInicio">
+      <div class="campo">
+        <label for="puesto">Nombre de este puesto</label>
+        <input id="puesto" maxlength="40" placeholder="Ej.: Puerta principal">
+        <span class="ayuda">Queda registrado en cada ingreso. Se recuerda en este celular.</span>
+      </div>
+      <button class="boton grande" type="button" id="botonIniciar">Empezar a escanear</button>
+    </section>
+
+    <!-- ===== Cámara ===== -->
+    <section id="panelCamara" class="oculto">
+      <div class="visor">
+        <video id="video" playsinline muted></video>
+        <div class="marco"></div>
+        <div class="estado-visor" id="estadoVisor">Apuntá al código QR</div>
+      </div>
+      <div class="botones-visor">
+        <button class="boton secundario oculto" type="button" id="botonLinterna">Linterna</button>
+        <button class="boton secundario" type="button" id="botonDetener">Detener cámara</button>
+      </div>
+    </section>
+
+    <!-- ===== Búsqueda manual ===== -->
+    <section class="panel" id="panelBusqueda">
+      <h2>¿Vino sin el QR?</h2>
+      <div class="campo" style="margin-bottom: 0;">
+        <label for="busqueda">Buscar por DNI, legajo o nombre</label>
+        <input id="busqueda" type="search" autocomplete="off" placeholder="Ej.: 30456789 o perez juan">
+      </div>
+      <ul class="resultado-busqueda" id="resultadosBusqueda"></ul>
+    </section>
+  </main>
+
+  <!-- ===== Resultado a pantalla completa ===== -->
+  <div id="resultado" class="resultado oculto" role="alertdialog" aria-live="assertive" aria-labelledby="tituloResultado">
+    <div class="icono" id="iconoResultado"></div>
+    <div class="titulo-resultado" id="tituloResultado"></div>
+    <div class="nombre-resultado" id="nombreResultado"></div>
+    <div class="dni-resultado" id="dniResultado"></div>
+    <div class="detalle-resultado" id="detalleResultado"></div>
+    <button class="boton" type="button" id="botonContinuar">Continuar</button>
+    <div class="barra-tiempo oculto" id="barraTiempo"></div>
+  </div>
+
+  <script>
+    // =================================================================
+    // Configuración
+    // =================================================================
+    const SEGUNDOS_RESULTADO_OK = 2.5;   // el resultado verde se cierra solo
+    const MS_ENTRE_LECTURAS = 120;       // cada cuánto se analiza la imagen
+    const MS_IGNORAR_MISMO_QR = 4000;    // evita leer dos veces el mismo QR seguido
+    const CLAVE_PUESTO = "registroqr_puesto";
+
+    let eventoActivo = null;
+    let flujo = null;          // MediaStream de la cámara
+    let pista = null;          // pista de video (para la linterna)
+    let linternaEncendida = false;
+    let detector = null;       // BarcodeDetector nativo, si el celular lo tiene
+    let lienzo = null, contexto = null;
+    let ultimaLectura = 0;
+    let procesando = false;
+    let leyendo = false;       // evita dos análisis de imagen al mismo tiempo
+    let camaraActiva = false;
+    let ultimoCodigo = "", ultimoMomento = 0;
+    let bloqueoPantalla = null;
+    let audio = null;
+    let temporizadorCierre = null;
+    let reintento = null;      // función para reintentar si falló la conexión
+
+    // =================================================================
+    // Carga inicial
+    // =================================================================
+    (async () => {
+      const perfil = await requerirSesion(["recepcion", "administracion", "superusuario"]);
+      if (!perfil) return;
+
+      try { document.getElementById("puesto").value = localStorage.getItem(CLAVE_PUESTO) || ""; } catch (e) {}
+
+      const { data, error } = await sb.from("eventos").select("id, nombre").eq("estado", "activo").maybeSingle();
+      if (error || !data) {
+        mostrarMensaje("mensaje", "No hay ningún evento activo. No se puede registrar ingresos.", "aviso");
+        document.getElementById("panelInicio").classList.add("oculto");
+        document.getElementById("panelBusqueda").classList.add("oculto");
+        return;
+      }
+      eventoActivo = data;
+      document.getElementById("nombreEvento").textContent = data.nombre;
+      await actualizarContador();
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        mostrarMensaje("mensaje", "Este navegador no permite usar la cámara. Probá con Chrome (Android) o Safari (iPhone). Mientras tanto, podés registrar ingresos con la búsqueda.", "aviso");
+        document.getElementById("botonIniciar").disabled = true;
+      }
+    })();
+
+    async function actualizarContador() {
+      const base = () => sb.from("invitaciones").select("id", { count: "exact", head: true })
+        .eq("evento_id", eventoActivo.id).eq("anulada", false);
+      const [total, llegados] = await Promise.all([base(), base().not("hora_llegada", "is", null)]);
+      if (!total.error && !llegados.error) pintarContador(llegados.count, total.count);
+    }
+
+    function pintarContador(llegados, total) {
+      if (llegados == null || total == null) return;
+      document.getElementById("contador").innerHTML = `Ingresaron <strong>${llegados}</strong> de ${total}`;
+    }
+
+    // =================================================================
+    // Cámara
+    // =================================================================
+    document.getElementById("botonIniciar").addEventListener("click", async () => {
+      const puesto = document.getElementById("puesto").value.trim();
+      try { localStorage.setItem(CLAVE_PUESTO, puesto); } catch (e) {}
+      prepararSonido();
+      await encenderCamara();
+    });
+
+    document.getElementById("botonDetener").addEventListener("click", () => {
+      apagarCamara();
+      document.getElementById("panelCamara").classList.add("oculto");
+      document.getElementById("panelInicio").classList.remove("oculto");
+    });
+
+    async function encenderCamara() {
+      ocultarMensaje("mensaje");
+      try {
+        flujo = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+      } catch (e) {
+        const texto = e.name === "NotAllowedError"
+          ? "No hay permiso para usar la cámara. Habilitalo en la configuración del navegador para este sitio y volvé a intentar."
+          : e.name === "NotFoundError"
+            ? "No se encontró ninguna cámara en este dispositivo."
+            : "No se pudo abrir la cámara (" + e.name + "). Cerrá otras apps que la estén usando y volvé a intentar.";
+        mostrarMensaje("mensaje", texto, "error");
+        return;
+      }
+
+      const video = document.getElementById("video");
+      video.srcObject = flujo;
+      await video.play().catch(() => {});
+
+      pista = flujo.getVideoTracks()[0];
+      const capacidades = pista.getCapabilities ? pista.getCapabilities() : {};
+      document.getElementById("botonLinterna").classList.toggle("oculto", !capacidades.torch);
+      linternaEncendida = false;
+
+      // Lector nativo si existe (más rápido); si no, jsQR
+      if (!detector && "BarcodeDetector" in window) {
+        try {
+          const formatos = await BarcodeDetector.getSupportedFormats();
+          if (formatos.includes("qr_code")) detector = new BarcodeDetector({ formats: ["qr_code"] });
+        } catch (e) { detector = null; }
+      }
+      if (!lienzo) {
+        lienzo = document.createElement("canvas");
+        contexto = lienzo.getContext("2d", { willReadFrequently: true });
+      }
+
+      camaraActiva = true;
+      document.getElementById("panelInicio").classList.add("oculto");
+      document.getElementById("panelCamara").classList.remove("oculto");
+      document.getElementById("estadoVisor").textContent = "Apuntá al código QR";
+      mantenerPantallaEncendida();
+      requestAnimationFrame(cicloLectura);
+    }
+
+    function apagarCamara() {
+      camaraActiva = false;
+      if (flujo) flujo.getTracks().forEach(t => t.stop());
+      flujo = null;
+      pista = null;
+      liberarPantalla();
+    }
+
+    document.getElementById("botonLinterna").addEventListener("click", async () => {
+      if (!pista) return;
+      try {
+        linternaEncendida = !linternaEncendida;
+        await pista.applyConstraints({ advanced: [{ torch: linternaEncendida }] });
+        document.getElementById("botonLinterna").textContent = linternaEncendida ? "Apagar linterna" : "Linterna";
+      } catch (e) {
+        linternaEncendida = false;
+      }
+    });
+
+    // Al salir de la pantalla se apaga la cámara (ahorra batería) y al volver se reanuda
+    let reanudarAlVolver = false;
+    document.addEventListener("visibilitychange", async () => {
+      if (document.hidden) {
+        reanudarAlVolver = camaraActiva;
+        if (camaraActiva) apagarCamara();
+      } else {
+        if (reanudarAlVolver) await encenderCamara();
+        if (eventoActivo) actualizarContador();
+      }
+    });
+
+    // =================================================================
+    // Lectura del QR
+    // =================================================================
+    async function cicloLectura(momento) {
+      if (!camaraActiva) return;
+      requestAnimationFrame(cicloLectura);
+      if (procesando || leyendo || momento - ultimaLectura < MS_ENTRE_LECTURAS) return;
+      ultimaLectura = momento;
+
+      const video = document.getElementById("video");
+      if (video.readyState < 2) return;
+
+      let texto = null;
+      leyendo = true;
+      try {
+        if (detector) {
+          const codigos = await detector.detect(video);
+          if (codigos.length) texto = codigos[0].rawValue;
+        } else {
+          // Se analiza solo el cuadrado central, reducido: más rápido y menos batería
+          const lado = Math.min(video.videoWidth, video.videoHeight) * 0.8;
+          const x = (video.videoWidth - lado) / 2;
+          const y = (video.videoHeight - lado) / 2;
+          const tamano = 480;
+          lienzo.width = tamano; lienzo.height = tamano;
+          contexto.drawImage(video, x, y, lado, lado, 0, 0, tamano, tamano);
+          const imagen = contexto.getImageData(0, 0, tamano, tamano);
+          const leido = jsQR(imagen.data, tamano, tamano, { inversionAttempts: "dontInvert" });
+          if (leido) texto = leido.data;
+        }
+      } catch (e) {
+        texto = null;
+      } finally {
+        leyendo = false;
+      }
+
+      if (texto && camaraActiva && !procesando) procesarCodigo(texto.trim());
+    }
+
+    async function procesarCodigo(codigo) {
+      const ahora = Date.now();
+      if (codigo === ultimoCodigo && ahora - ultimoMomento < MS_IGNORAR_MISMO_QR) return;
+
+      procesando = true;
+      ultimoCodigo = codigo;
+      document.getElementById("estadoVisor").textContent = "Verificando…";
+
+      const puesto = document.getElementById("puesto").value.trim() || null;
+      const { data, error } = await sb.rpc("registrar_escaneo", { p_codigo: codigo, p_puesto: puesto });
+
+      if (error) {
+        reintento = () => procesarCodigo(codigo);
+        ultimoCodigo = "";
+        mostrarResultado({ resultado: "sin_conexion", detalle: error.message });
+        return;
+      }
+      mostrarResultado(data);
+    }
+
+    // =================================================================
+    // Resultado a pantalla completa
+    // =================================================================
+    function formatearDni(dni) {
+      return dni ? Number(dni).toLocaleString("es-AR") : "";
+    }
+
+    function horaCorta(iso) {
+      return iso ? new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : "";
+    }
+
+    function mostrarResultado(data) {
+      clearTimeout(temporizadorCierre);
+      if (data.llegados != null) pintarContador(data.llegados, data.total);
+
+      let clase = "error", icono = "✕", titulo = "", detalle = [];
+      const conPersona = !!data.nombre;
+
+      switch (data.resultado) {
+        case "valido":
+          clase = "ok"; icono = "✓"; titulo = "Ingreso registrado";
+          if (data.tipo === "titular") {
+            detalle.push("Empleado");
+            if (data.acompanante) {
+              detalle.push("Acompañante: " + data.acompanante + (data.acompanante_llego ? " (ya ingresó)" : " (todavía no llegó)"));
+            }
+          } else {
+            detalle.push("Acompañante de " + data.titular);
+            detalle.push(data.titular_llego ? "El empleado ya ingresó" : "El empleado todavía no llegó");
+          }
+          break;
+        case "duplicado":
+          clase = "aviso"; icono = "!"; titulo = "Ya ingresó";
+          detalle.push("Registrado a las " + horaCorta(data.hora_llegada) + (data.llegada_manual ? " (manual)" : ""));
+          detalle.push("Si es otra persona con el mismo QR, pedí el DNI.");
+          break;
+        case "anulado":
+          titulo = "Invitación anulada";
+          detalle.push("Este QR fue anulado y no permite el ingreso. Consultá con administración.");
+          break;
+        case "otro_evento":
+          titulo = "QR de otro evento";
+          detalle.push("Este código corresponde a un evento anterior.");
+          break;
+        case "inexistente":
+          titulo = "QR no válido";
+          detalle.push("Este código no corresponde a ninguna invitación.");
+          break;
+        case "sin_evento_activo":
+          titulo = "No hay evento activo";
+          detalle.push("Pedile a administración que active el evento.");
+          break;
+        case "sin_conexion":
+          clase = "aviso"; icono = "⟳"; titulo = "Sin conexión";
+          detalle.push("No se pudo verificar el QR. Revisá la señal o el wifi y reintentá.");
+          break;
+        default:
+          titulo = "Resultado desconocido";
+      }
+
+      document.getElementById("resultado").className = "resultado " + clase;
+      document.getElementById("iconoResultado").textContent = icono;
+      document.getElementById("tituloResultado").textContent = titulo;
+      document.getElementById("nombreResultado").textContent = conPersona ? data.nombre : "";
+      document.getElementById("dniResultado").textContent = conPersona ? "DNI " + formatearDni(data.dni) : "";
+      document.getElementById("detalleResultado").innerHTML = detalle.map(d => `<p>${escaparHtml(d)}</p>`).join("");
+      document.getElementById("botonContinuar").textContent = data.resultado === "sin_conexion" ? "Reintentar" : "Continuar";
+
+      const barra = document.getElementById("barraTiempo");
+      if (clase === "ok") {
+        barra.classList.remove("oculto");
+        barra.style.animation = "none";
+        void barra.offsetWidth; // reinicia la animación
+        barra.style.animation = `cuenta-regresiva ${SEGUNDOS_RESULTADO_OK}s linear forwards`;
+        temporizadorCierre = setTimeout(cerrarResultado, SEGUNDOS_RESULTADO_OK * 1000);
+      } else {
+        barra.classList.add("oculto");
+      }
+
+      avisar(clase);
+      document.getElementById("resultado").classList.remove("oculto");
+      document.getElementById("botonContinuar").focus();
+    }
+
+    function cerrarResultado() {
+      clearTimeout(temporizadorCierre);
+      document.getElementById("resultado").classList.add("oculto");
+      ultimoMomento = Date.now();
+      document.getElementById("estadoVisor").textContent = "Apuntá al código QR";
+
+      if (reintento) {
+        const r = reintento;
+        reintento = null;
+        r();
+        return;
+      }
+      procesando = false;
+    }
+
+    document.getElementById("resultado").addEventListener("click", (e) => {
+      // En verde, tocar en cualquier lado cierra; en los demás, solo el botón
+      const verde = document.getElementById("resultado").classList.contains("ok");
+      if (verde || e.target.id === "botonContinuar") cerrarResultado();
+    });
+
+    // =================================================================
+    // Sonido, vibración y pantalla encendida
+    // =================================================================
+    function prepararSonido() {
+      try {
+        if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+        if (audio.state === "suspended") audio.resume();
+      } catch (e) { audio = null; }
+    }
+
+    function tono(frecuencia, inicio, duracion) {
+      const osc = audio.createOscillator();
+      const vol = audio.createGain();
+      osc.frequency.value = frecuencia;
+      osc.type = "sine";
+      vol.gain.setValueAtTime(0.25, audio.currentTime + inicio);
+      vol.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + inicio + duracion);
+      osc.connect(vol).connect(audio.destination);
+      osc.start(audio.currentTime + inicio);
+      osc.stop(audio.currentTime + inicio + duracion);
+    }
+
+    function avisar(clase) {
+      try {
+        if (audio) {
+          if (clase === "ok") tono(1046, 0, 0.18);
+          else if (clase === "aviso") { tono(660, 0, 0.15); tono(660, 0.22, 0.15); }
+          else { tono(220, 0, 0.45); }
+        }
+        if (navigator.vibrate) navigator.vibrate(clase === "ok" ? 80 : clase === "aviso" ? [150, 80, 150] : [400]);
+      } catch (e) { /* sin sonido */ }
+    }
+
+    async function mantenerPantallaEncendida() {
+      try {
+        if ("wakeLock" in navigator) bloqueoPantalla = await navigator.wakeLock.request("screen");
+      } catch (e) { bloqueoPantalla = null; }
+    }
+
+    function liberarPantalla() {
+      if (bloqueoPantalla) bloqueoPantalla.release().catch(() => {});
+      bloqueoPantalla = null;
+    }
+
+    // =================================================================
+    // Búsqueda manual (en el servidor, sin descargar la lista completa)
+    // =================================================================
+    let temporizadorBusqueda = null;
+    let resultados = [];
+
+    document.getElementById("busqueda").addEventListener("input", (e) => {
+      clearTimeout(temporizadorBusqueda);
+      temporizadorBusqueda = setTimeout(() => buscar(e.target.value), 300);
+    });
+
+    async function buscar(texto) {
+      const lista = document.getElementById("resultadosBusqueda");
+      if (texto.trim().length < 2) {
+        lista.innerHTML = "";
+        return;
+      }
+      const { data, error } = await sb.rpc("buscar_invitados", { p_texto: texto });
+      if (error) {
+        lista.innerHTML = `<li>No se pudo buscar: ${escaparHtml(error.message)}</li>`;
+        return;
+      }
+      resultados = data;
+      if (!data.length) {
+        lista.innerHTML = '<li class="texto-suave">Sin resultados.</li>';
+        return;
+      }
+      lista.innerHTML = data.map(p => `
+        <li>
+          <div>
+            <strong>${escaparHtml(p.nombre)}</strong>
+            <span class="sub">DNI ${escaparHtml(formatearDni(p.dni))}${p.tipo === "acompanante" ? " · Acompañante de " + escaparHtml(p.titular || "") : (p.legajo ? " · Legajo " + escaparHtml(p.legajo) : "")}</span>
+          </div>
+          ${p.hora_llegada
+            ? `<span class="etiqueta verde">Ingresó ${horaCorta(p.hora_llegada)}</span>`
+            : `<button class="boton chico" type="button" data-id="${p.id}">Registrar ingreso</button>`}
+        </li>`).join("");
+    }
+
+    document.getElementById("resultadosBusqueda").addEventListener("click", async (e) => {
+      const boton = e.target.closest("button[data-id]");
+      if (!boton) return;
+      const persona = resultados.find(p => p.id === boton.dataset.id);
+      if (!confirm("¿Registrar el ingreso de " + persona.nombre + "?\n\nControlá el DNI antes de confirmar.")) return;
+
+      prepararSonido();
+      boton.disabled = true;
+      procesando = true;
+      const puesto = document.getElementById("puesto").value.trim() || null;
+      const { data, error } = await sb.rpc("registrar_llegada_manual", { p_invitacion_id: persona.id, p_puesto: puesto });
+      if (error) {
+        boton.disabled = false;
+        procesando = false;
+        mostrarMensaje("mensaje", "No se pudo registrar: " + error.message, "error");
+        return;
+      }
+      mostrarResultado(data);
+      buscar(document.getElementById("busqueda").value);
+    });
+  </script>
+</body>
+</html>

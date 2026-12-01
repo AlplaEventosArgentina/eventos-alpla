@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Mi cuenta · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+</head>
+<body>
+  <header id="encabezado"></header>
+
+  <main>
+    <h1>Mi cuenta</h1>
+
+    <section class="panel" style="max-width: 480px;">
+      <p id="datosCuenta"></p>
+      <h2>Cambiar contraseña</h2>
+      <div id="mensaje" class="mensaje oculto" role="status"></div>
+
+      <form id="formClave" novalidate>
+        <div class="campo">
+          <label for="claveActual">Contraseña actual</label>
+          <input id="claveActual" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="campo">
+          <label for="claveNueva">Contraseña nueva</label>
+          <input id="claveNueva" type="password" autocomplete="new-password" required minlength="8">
+          <span class="ayuda">Mínimo 8 caracteres.</span>
+        </div>
+        <div class="campo">
+          <label for="claveRepetida">Repetir contraseña nueva</label>
+          <input id="claveRepetida" type="password" autocomplete="new-password" required>
+        </div>
+        <button class="boton" type="submit" id="botonGuardar">Cambiar contraseña</button>
+      </form>
+    </section>
+
+    <!-- ===== Avisos por Telegram (solo superusuario) ===== -->
+    <section class="panel oculto" id="panelTelegram" style="max-width: 480px;">
+      <h2>Avisos por Telegram</h2>
+      <p class="texto-suave">Recibí en tu celular un aviso cada vez que administración crea una solicitud.</p>
+      <div id="mensajeTelegram" class="mensaje oculto" role="status"></div>
+
+      <!-- Sin conectar -->
+      <div id="telegramDesconectado" class="oculto">
+        <p><span class="etiqueta gris">No conectado</span></p>
+        <button class="boton" type="button" id="botonConectar">Conectar Telegram</button>
+        <div id="pasoConectar" class="oculto" style="margin-top: 16px;">
+          <p>Abrí Telegram con este botón y tocá <strong>Iniciar</strong> en el chat del bot.
+             Esta página se actualiza sola cuando quede conectado. El enlace vence en 15 minutos.</p>
+          <a class="boton" id="enlaceTelegram" href="#" target="_blank" rel="noopener">Abrir Telegram</a>
+        </div>
+      </div>
+
+      <!-- Conectado -->
+      <div id="telegramConectado" class="oculto">
+        <p><span class="etiqueta verde">Conectado</span> <span id="detalleTelegram" class="texto-suave"></span></p>
+        <div class="acciones">
+          <button class="boton secundario" type="button" id="botonProbar">Enviar mensaje de prueba</button>
+          <button class="boton peligro" type="button" id="botonDesconectar">Desconectar</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let perfil = null;
+
+    (async () => {
+      perfil = await requerirSesion();
+      if (perfil && perfil.rol === "superusuario") {
+        document.getElementById("panelTelegram").classList.remove("oculto");
+        await cargarTelegram();
+      }
+      if (!perfil) return;
+      document.getElementById("datosCuenta").textContent =
+        "Usuario: " + usuarioVisible(perfil.email) + " · Rol: " + NOMBRES_ROL[perfil.rol];
+    })();
+
+    document.getElementById("formClave").addEventListener("submit", async (evento) => {
+      evento.preventDefault();
+      ocultarMensaje("mensaje");
+
+      const actual = document.getElementById("claveActual").value;
+      const nueva = document.getElementById("claveNueva").value;
+      const repetida = document.getElementById("claveRepetida").value;
+
+      if (nueva.length < 8) {
+        mostrarMensaje("mensaje", "La contraseña nueva debe tener al menos 8 caracteres.", "error");
+        return;
+      }
+      if (nueva !== repetida) {
+        mostrarMensaje("mensaje", "Las contraseñas nuevas no coinciden.", "error");
+        return;
+      }
+
+      const boton = document.getElementById("botonGuardar");
+      boton.disabled = true;
+
+      // Confirmar la contraseña actual antes de cambiarla
+      const { error: errorActual } = await sb.auth.signInWithPassword({ email: perfil.email, password: actual });
+      if (errorActual) {
+        mostrarMensaje("mensaje", "La contraseña actual no es correcta.", "error");
+        boton.disabled = false;
+        return;
+      }
+
+      const { error } = await sb.auth.updateUser({ password: nueva });
+      if (error) {
+        mostrarMensaje("mensaje", "No se pudo cambiar la contraseña: " + error.message, "error");
+      } else {
+        mostrarMensaje("mensaje", "Contraseña cambiada.", "ok");
+        evento.target.reset();
+      }
+      boton.disabled = false;
+    });
+
+    // -----------------------------------------------------------------
+    // Avisos por Telegram
+    // -----------------------------------------------------------------
+    let temporizadorVinculo = null;
+
+    async function cargarTelegram() {
+      const { data } = await sb.from("telegram_vinculos")
+        .select("nombre_telegram, vinculado_en").eq("usuario_id", perfil.id).maybeSingle();
+
+      document.getElementById("telegramConectado").classList.toggle("oculto", !data);
+      document.getElementById("telegramDesconectado").classList.toggle("oculto", !!data);
+      if (data) {
+        document.getElementById("detalleTelegram").textContent =
+          (data.nombre_telegram ? "como " + data.nombre_telegram + " · " : "") + "desde el " + formatearFecha(data.vinculado_en);
+        document.getElementById("pasoConectar").classList.add("oculto");
+      }
+      return !!data;
+    }
+
+    document.getElementById("botonConectar").addEventListener("click", async () => {
+      ocultarMensaje("mensajeTelegram");
+      const { data, error } = await sb.rpc("generar_codigo_telegram");
+      if (error || !data.ok) {
+        mostrarMensaje("mensajeTelegram", error ? error.message : data.mensaje, "error");
+        return;
+      }
+      const enlace = document.getElementById("enlaceTelegram");
+      enlace.href = "https://t.me/" + encodeURIComponent(data.bot) + "?start=" + encodeURIComponent(data.codigo);
+      document.getElementById("pasoConectar").classList.remove("oculto");
+
+      // Revisa cada 3 segundos si ya quedó conectado (hasta 15 minutos)
+      clearInterval(temporizadorVinculo);
+      const inicio = Date.now();
+      temporizadorVinculo = setInterval(async () => {
+        if (Date.now() - inicio > 15 * 60 * 1000) { clearInterval(temporizadorVinculo); return; }
+        if (await cargarTelegram()) {
+          clearInterval(temporizadorVinculo);
+          mostrarMensaje("mensajeTelegram", "¡Telegram conectado! Ya te llegó un mensaje de confirmación.", "ok");
+        }
+      }, 3000);
+    });
+
+    document.getElementById("botonProbar").addEventListener("click", async (e) => {
+      const boton = e.currentTarget;
+      boton.disabled = true;
+      const { data, error } = await sb.rpc("probar_telegram");
+      boton.disabled = false;
+      if (error || !data.ok) mostrarMensaje("mensajeTelegram", error ? error.message : data.mensaje, "error");
+      else mostrarMensaje("mensajeTelegram", "Mensaje de prueba enviado: te tiene que llegar en unos segundos.", "ok");
+    });
+
+    document.getElementById("botonDesconectar").addEventListener("click", async () => {
+      if (!confirm("¿Desconectar Telegram? Vas a dejar de recibir los avisos de solicitudes.")) return;
+      const { error } = await sb.rpc("desvincular_telegram");
+      if (error) { mostrarMensaje("mensajeTelegram", error.message, "error"); return; }
+      mostrarMensaje("mensajeTelegram", "Telegram desconectado.", "ok");
+      await cargarTelegram();
+    });
+  </script>
+</body>
+</html>

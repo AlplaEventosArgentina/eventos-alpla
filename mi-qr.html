@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b2a41">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Mi invitación · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+  <script src="js/qr.js"></script>
+  <style>
+    .mi-qr main { max-width: 520px; }
+    .tarjeta-qr { text-align: center; padding: 16px 8px; border-top: 2px dashed var(--linea); }
+    .tarjeta-qr img { width: 100%; max-width: 280px; height: auto; border: 1px solid var(--linea); border-radius: var(--radio); }
+    .tarjeta-qr .nombre { font-size: 1.15rem; font-weight: 600; color: var(--tinta); margin: 8px 0 2px; }
+    .tarjeta-qr .boton { margin-top: 10px; }
+  </style>
+</head>
+<body class="mi-qr">
+  <div class="encabezado"><span class="marca">Eventos ALPLA Argentina</span></div>
+
+  <main>
+    <section class="panel" id="panelFormulario">
+      <h1>Descargá tu QR</h1>
+      <p class="texto-suave">Ingresá tu DNI y tu número de legajo para ver los códigos de ingreso tuyo y de tu acompañante.</p>
+      <div id="mensaje" class="mensaje oculto" role="alert"></div>
+      <form id="formulario" novalidate>
+        <div class="campo">
+          <label for="dni">DNI</label>
+          <input id="dni" inputmode="numeric" autocomplete="off" placeholder="Solo números">
+        </div>
+        <div class="campo">
+          <label for="legajo">Legajo</label>
+          <input id="legajo" autocomplete="off">
+        </div>
+        <button class="boton grande" type="submit" id="botonBuscar">Ver mi invitación</button>
+      </form>
+    </section>
+
+    <section class="panel oculto" id="panelResultado">
+      <h1 id="tituloEvento"></h1>
+      <p id="datosEvento"></p>
+      <p class="texto-suave">Mostrá cada QR en la entrada desde el celular o impreso. Cada uno es personal y sirve para un solo ingreso. Te conviene descargarlos o sacarles una captura de pantalla.</p>
+      <div id="codigos"></div>
+      <button class="boton secundario" type="button" id="botonOtra" style="margin-top: 12px;">Consultar otra invitación</button>
+    </section>
+  </main>
+
+  <script>
+    document.getElementById("formulario").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      ocultarMensaje("mensaje");
+
+      const dni = document.getElementById("dni").value.replace(/\D/g, "");
+      const legajo = document.getElementById("legajo").value.trim();
+      if (!dni || !legajo) {
+        mostrarMensaje("mensaje", "Completá tu DNI y tu legajo.", "error");
+        return;
+      }
+
+      const boton = document.getElementById("botonBuscar");
+      boton.disabled = true;
+      boton.textContent = "Buscando…";
+      const { data, error } = await sb.rpc("obtener_mi_invitacion", { p_dni: dni, p_legajo: legajo });
+      boton.disabled = false;
+      boton.textContent = "Ver mi invitación";
+
+      if (error) {
+        mostrarMensaje("mensaje", "No se pudo consultar en este momento. Probá de nuevo en unos minutos.", "error");
+        return;
+      }
+      if (!data.ok) {
+        mostrarMensaje("mensaje", data.mensaje, "error");
+        return;
+      }
+      mostrarInvitacion(data);
+    });
+
+    function tarjeta(persona, rol) {
+      const imagen = imagenQR(persona.codigo, 560);
+      const nombre = nombreNatural(persona.nombre);
+      const archivo = ("QR - " + nombre + ".png").replace(/[\\/:*?"<>|]/g, "");
+      return `
+        <div class="tarjeta-qr">
+          <img src="${imagen}" alt="Código QR de ${escaparHtml(nombre)}">
+          <div class="nombre">${escaparHtml(nombre)}</div>
+          <div class="texto-suave">${rol}</div>
+          <a class="boton secundario" href="${imagen}" download="${escaparHtml(archivo)}">Descargar imagen</a>
+        </div>`;
+    }
+
+    function mostrarInvitacion(data) {
+      const fecha = new Date(data.evento.fecha + "T12:00:00").toLocaleDateString("es-AR",
+        { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
+      document.getElementById("tituloEvento").textContent = data.evento.nombre;
+      document.getElementById("datosEvento").textContent = fecha.charAt(0).toUpperCase() + fecha.slice(1) +
+        (data.evento.lugar ? " · " + data.evento.lugar : "");
+
+      document.getElementById("codigos").innerHTML =
+        tarjeta(data.titular, "Empleado") +
+        (data.acompanante ? tarjeta(data.acompanante, "Acompañante") : "");
+
+      document.getElementById("panelFormulario").classList.add("oculto");
+      document.getElementById("panelResultado").classList.remove("oculto");
+      document.getElementById("dni").value = "";
+      document.getElementById("legajo").value = "";
+    }
+
+    document.getElementById("botonOtra").addEventListener("click", () => {
+      document.getElementById("codigos").innerHTML = "";
+      document.getElementById("panelResultado").classList.add("oculto");
+      document.getElementById("panelFormulario").classList.remove("oculto");
+    });
+  </script>
+</body>
+</html>

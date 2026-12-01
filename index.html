@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Ingresar · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+</head>
+<body>
+  <div class="login-pagina">
+    <form class="login-caja" id="formLogin" novalidate>
+      <img class="logo" src="img/favicon-32.png" alt="">
+      <h1>Eventos ALPLA Argentina</h1>
+
+      <div id="mensaje" class="mensaje oculto" role="alert"></div>
+
+      <div class="campo">
+        <label for="usuario">Usuario o mail</label>
+        <input id="usuario" name="usuario" autocomplete="username" required autofocus>
+      </div>
+
+      <div class="campo">
+        <label for="clave">Contraseña</label>
+        <input id="clave" name="clave" type="password" autocomplete="current-password" required>
+      </div>
+
+      <button class="boton" type="submit" id="botonIngresar">Ingresar</button>
+    </form>
+  </div>
+
+  <script>
+    // Si ya hay sesión abierta, ir directo al inicio
+    sb.auth.getSession().then(({ data }) => {
+      if (data.session) location.replace("inicio.html");
+    });
+
+    // Aviso si se volvió acá por falta de acceso
+    if (new URLSearchParams(location.search).get("motivo") === "sin-acceso") {
+      mostrarMensaje("mensaje", "Tu usuario no tiene acceso habilitado. Consultá con el superusuario.", "aviso");
+    }
+
+    document.getElementById("formLogin").addEventListener("submit", async (evento) => {
+      evento.preventDefault();
+      ocultarMensaje("mensaje");
+
+      const usuario = document.getElementById("usuario").value;
+      const clave = document.getElementById("clave").value;
+      if (!usuario.trim() || !clave) {
+        mostrarMensaje("mensaje", "Completá usuario y contraseña.", "error");
+        return;
+      }
+
+      const boton = document.getElementById("botonIngresar");
+      boton.disabled = true;
+      boton.textContent = "Ingresando…";
+
+      const { error } = await sb.auth.signInWithPassword({ email: aEmail(usuario), password: clave });
+
+      if (error) {
+        const texto = /banned/i.test(error.message)
+          ? "Este usuario está desactivado. Consultá con el superusuario."
+          : "Usuario o contraseña incorrectos.";
+        mostrarMensaje("mensaje", texto, "error");
+        boton.disabled = false;
+        boton.textContent = "Ingresar";
+        return;
+      }
+
+      location.replace("inicio.html");
+    });
+  </script>
+</body>
+</html>

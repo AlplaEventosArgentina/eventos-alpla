@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Invitados · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+  <script src="js/excel.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="js/qr.js"></script>
+</head>
+<body>
+  <header id="encabezado"></header>
+
+  <main>
+    <h1>Invitados</h1>
+    <div id="mensaje" class="mensaje oculto" role="status"></div>
+
+    <div class="barra-evento">
+      <div class="campo">
+        <label for="selectorEvento">Evento</label>
+        <select id="selectorEvento"></select>
+      </div>
+      <span id="enVivo" class="en-vivo">Conectando…</span>
+      <button class="boton oculto" type="button" id="botonAgregar">Agregar invitado</button>
+      <a class="boton secundario oculto" id="botonImportar" href="#">Importar Excel</a>
+      <button class="boton secundario oculto" type="button" id="botonExportar">Exportar a Excel</button>
+    </div>
+
+    <ul class="cifras" id="cifras"></ul>
+
+    <!-- ===== Filtros ===== -->
+    <section class="panel">
+      <div class="filtros" id="filtros">
+        <div class="campo buscador">
+          <label for="filtroTexto">Buscar</label>
+          <input id="filtroTexto" type="search" placeholder="Nombre, DNI, legajo o mail" autocomplete="off">
+        </div>
+        <div class="campo">
+          <label for="filtroTipo">Tipo</label>
+          <select id="filtroTipo">
+            <option value="">Todos</option>
+            <option value="titular">Empleados</option>
+            <option value="acompanante">Acompañantes</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label for="filtroLlegada">Llegada</label>
+          <select id="filtroLlegada">
+            <option value="">Todos</option>
+            <option value="si">Llegaron</option>
+            <option value="no">No llegaron</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label for="filtroGrupo">Empleado y acompañante</label>
+          <select id="filtroGrupo">
+            <option value="">Todos</option>
+            <option value="ambos">Llegaron los dos</option>
+            <option value="solo_titular">Solo llegó el empleado</option>
+            <option value="solo_acomp">Solo llegó el acompañante</option>
+            <option value="ninguno">No llegó ninguno</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label for="filtroEnvio">Envío del QR</label>
+          <select id="filtroEnvio">
+            <option value="">Todos</option>
+            <option value="pendiente">Pendiente</option>
+            <option value="enviado">Enviado</option>
+            <option value="error">Con error</option>
+          </select>
+        </div>
+        <!-- Los filtros de columnas adicionales (Planta, Sector…) se agregan acá -->
+      </div>
+      <div class="pie-filtros">
+        <label class="check"><input type="checkbox" id="filtroAnuladas"> Mostrar invitaciones anuladas</label>
+        <span>
+          <span id="contador" class="texto-suave"></span>
+          <button class="boton chico secundario" type="button" id="botonLimpiar">Limpiar filtros</button>
+        </span>
+      </div>
+    </section>
+
+    <!-- ===== Tabla ===== -->
+    <section class="panel">
+      <div class="tabla-contenedor">
+        <table>
+          <thead id="cabeceraTabla"></thead>
+          <tbody id="cuerpoTabla"><tr><td>Cargando…</td></tr></tbody>
+        </table>
+      </div>
+      <button class="boton secundario oculto" type="button" id="botonVerMas" style="margin-top: 16px;">Ver más</button>
+    </section>
+  </main>
+
+  <!-- ===== Diálogo: agregar / editar ===== -->
+  <dialog id="dialogoInvitado" class="ancho">
+    <form id="formInvitado" method="dialog" novalidate>
+      <h2 id="tituloDialogo">Editar invitado</h2>
+      <div id="mensajeDialogo" class="mensaje oculto" role="alert"></div>
+
+      <div class="fila-campos">
+        <div class="campo">
+          <label for="campoEmpleado">Empleado</label>
+          <input id="campoEmpleado" placeholder="Apellido, Nombre">
+        </div>
+        <div class="campo">
+          <label for="campoDni">DNI</label>
+          <input id="campoDni" inputmode="numeric">
+        </div>
+        <div class="campo">
+          <label for="campoLegajo">Legajo</label>
+          <input id="campoLegajo">
+          <span class="ayuda oculto" id="ayudaLegajo">El legajo identifica al empleado y no se puede cambiar. Si está mal, anulá la invitación y cargalo de nuevo.</span>
+        </div>
+        <div class="campo">
+          <label for="campoMail">Mail</label>
+          <input id="campoMail" type="email">
+        </div>
+      </div>
+      <div class="fila-campos" id="camposExtra"></div>
+
+      <hr class="separador">
+      <label class="check" style="margin-bottom: 12px;"><input type="checkbox" id="campoConAcomp"> Viene con acompañante</label>
+      <div class="fila-campos" id="camposAcomp">
+        <div class="campo">
+          <label for="campoAcompNombre">Nombre y apellido del acompañante</label>
+          <input id="campoAcompNombre" placeholder="Apellido, Nombre">
+        </div>
+        <div class="campo">
+          <label for="campoAcompDni">DNI del acompañante</label>
+          <input id="campoAcompDni" inputmode="numeric">
+        </div>
+      </div>
+
+      <div class="acciones">
+        <button class="boton" type="submit" id="botonGuardar">Guardar</button>
+        <button class="boton secundario" type="button" data-cerrar>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ===== Diálogo: ver QR ===== -->
+  <dialog id="dialogoQR" class="ancho">
+    <h2 id="tituloQR">Códigos QR</h2>
+    <div id="contenidoQR" style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; margin-bottom: 16px;"></div>
+    <div class="acciones">
+      <button class="boton secundario" type="button" data-cerrar>Cerrar</button>
+    </div>
+  </dialog>
+
+  <script>
+    // =================================================================
+    // Columnas adicionales del Excel que se muestran en la lista,
+    // en los filtros y en el formulario de edición.
+    // Los demás datos se guardan igual, solo no se muestran.
+    // Para mostrar otra columna, agregala o quitale el comentario.
+    // =================================================================
+    const COLUMNAS_EXTRA_VISIBLES = [
+      "Planta",
+      "Sector",
+      // "Turno",
+    ];
+
+    let perfil = null;
+    let puedeEditar = false;
+    let eventos = [];
+    let eventoActual = null;
+    let invitaciones = new Map();
+    let canal = null;
+    let temporizadorPintado = null;
+    let edicion = null; // { modo: "alta" | "editar", titular, acomp }
+    let indiceAcomp = new Map();   // titular_id -> acompañante vigente (se rearma al cambiar los datos)
+    let enVivoConectado = false;
+    let huboCorte = false;
+    const FILAS_POR_TANDA = 100;   // filas que se dibujan de entrada (botón «Ver más» para el resto)
+    let limiteFilas = FILAS_POR_TANDA;
+
+    // Solo las columnas que usa esta pantalla
+    const COLUMNAS_INVITACION = "id, evento_id, tipo, titular_id, nombre, dni, legajo, mail, datos_extra, " +
+                                "anulada, estado_envio, hora_llegada, llegada_manual, creado_en";
+    // Administración y superusuario además ven el código QR y el último error de envío
+    const COLUMNAS_ADMIN = ", codigo_qr, ultimo_error_envio";
+
+    // -----------------------------------------------------------------
+    // Carga inicial
+    // -----------------------------------------------------------------
+    (async () => {
+      perfil = await requerirSesion(["recepcion", "administracion", "superusuario"]);
+      if (!perfil) return;
+      puedeEditar = ["administracion", "superusuario"].includes(perfil.rol);
+
+      armarFiltrosExtra();
+      armarCamposExtra();
+      armarCabecera();
+
+      const { data, error } = await sb.from("eventos").select("id, nombre, fecha, estado").order("fecha", { ascending: false });
+      if (error) {
+        mostrarMensaje("mensaje", "No se pudieron cargar los eventos: " + error.message, "error");
+        return;
+      }
+      eventos = data;
+
+      if (!eventos.length) {
+        document.getElementById("cuerpoTabla").innerHTML = "<tr><td>Todavía no hay eventos.</td></tr>";
+        document.getElementById("enVivo").classList.add("oculto");
+        return;
+      }
+
+      const pedido = new URLSearchParams(location.search).get("evento");
+      const inicial = eventos.find(e => e.id === pedido) || eventos.find(e => e.estado === "activo") || eventos[0];
+
+      document.getElementById("selectorEvento").innerHTML = eventos.map(e =>
+        `<option value="${e.id}">${escaparHtml(e.nombre)} (${new Date(e.fecha + "T00:00:00").toLocaleDateString("es-AR")})${e.estado === "activo" ? " · activo" : ""}</option>`
+      ).join("");
+      document.getElementById("selectorEvento").value = inicial.id;
+
+      await abrirEvento(inicial.id);
+    })();
+
+    document.getElementById("selectorEvento").addEventListener("change", e => abrirEvento(e.target.value));
+
+    // -----------------------------------------------------------------
+    // Evento: carga de datos y suscripción en tiempo real
+    // -----------------------------------------------------------------
+    async function abrirEvento(id) {
+      eventoActual = eventos.find(e => e.id === id);
+      ocultarMensaje("mensaje");
+      invitaciones = new Map();
+      limiteFilas = FILAS_POR_TANDA;
+      document.getElementById("cuerpoTabla").innerHTML = '<tr><td>Cargando…</td></tr>';
+
+      const activo = eventoActual.estado === "activo";
+      document.getElementById("botonAgregar").classList.toggle("oculto", !(puedeEditar && activo));
+      document.getElementById("botonExportar").classList.toggle("oculto", !puedeEditar);
+      const importar = document.getElementById("botonImportar");
+      importar.classList.toggle("oculto", !(puedeEditar && activo));
+      importar.href = "importar.html?evento=" + eventoActual.id + "&desde=invitados";
+      if (!activo) mostrarMensaje("mensaje", "Este evento está cerrado: la lista es solo de consulta.", "aviso");
+
+      await cargarInvitaciones();
+      suscribir();
+    }
+
+    async function cargarInvitaciones() {
+      const tanda = 1000;
+      let desde = 0;
+      const todas = [];
+      while (true) {
+        const { data, error } = await sb.from("invitaciones").select(COLUMNAS_INVITACION + (puedeEditar ? COLUMNAS_ADMIN : ""))
+          .eq("evento_id", eventoActual.id)
+          .order("creado_en")
+          .range(desde, desde + tanda - 1);
+        if (error) {
+          mostrarMensaje("mensaje", "No se pudieron cargar los invitados: " + error.message, "error");
+          return;
+        }
+        todas.push(...data);
+        if (data.length < tanda) break;
+        desde += tanda;
+      }
+      invitaciones = new Map(todas.map(i => [i.id, i]));
+      reindexar();
+      armarOpcionesFiltrosExtra();
+      pintar();
+    }
+
+    function suscribir() {
+      if (canal) sb.removeChannel(canal);
+      const indicador = document.getElementById("enVivo");
+      indicador.className = "en-vivo";
+      indicador.textContent = "Conectando…";
+
+      canal = sb.channel("invitaciones-" + eventoActual.id)
+        .on("postgres_changes",
+          { event: "*", schema: "public", table: "invitaciones", filter: "evento_id=eq." + eventoActual.id },
+          (cambio) => {
+            if (cambio.eventType === "DELETE") invitaciones.delete(cambio.old.id);
+            else invitaciones.set(cambio.new.id, cambio.new);
+            programarPintado();
+          })
+        .subscribe((estado) => {
+          if (estado === "SUBSCRIBED") {
+            enVivoConectado = true;
+            indicador.className = "en-vivo conectado";
+            indicador.textContent = "Actualización en vivo";
+            // Si se había cortado, se vuelve a traer todo por si hubo cambios en el medio
+            if (huboCorte) { huboCorte = false; cargarInvitaciones(); }
+          } else if (estado === "CHANNEL_ERROR" || estado === "TIMED_OUT" || estado === "CLOSED") {
+            enVivoConectado = false;
+            huboCorte = true;
+            indicador.className = "en-vivo";
+            indicador.textContent = "Sin actualización en vivo (reconectando…)";
+          }
+        });
+    }
+
+    function programarPintado() {
+      clearTimeout(temporizadorPintado);
+      temporizadorPintado = setTimeout(() => { reindexar(); armarOpcionesFiltrosExtra(); pintar(); }, 200);
+    }
+
+    // Al volver a la pestaña después de un rato, se resincroniza
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && eventoActual && !enVivoConectado) cargarInvitaciones();
+    });
+
+    // Al salir de la página se cierra la conexión en vivo
+    window.addEventListener("pagehide", () => { if (canal) sb.removeChannel(canal); });
+
+    // Recarga solo si el tiempo real no está conectado (si está, el cambio llega solo)
+    async function refrescarSiHaceFalta() {
+      if (!enVivoConectado) await cargarInvitaciones();
+    }
+
+    // -----------------------------------------------------------------
+    // Relación empleado - acompañante
+    // -----------------------------------------------------------------
+    function titularDe(inv) {
+      return inv.tipo === "titular" ? inv : invitaciones.get(inv.titular_id);
+    }
+
+    // Se rearma cada vez que cambian los datos (no en cada filtro):
+    // acompañante de cada empleado, clave de orden y texto de búsqueda ya normalizados.
+    let claves = new Map(); // id -> { orden, busqueda }
+
+    function reindexar() {
+      indiceAcomp = new Map();
+      invitaciones.forEach(i => {
+        if (i.tipo === "acompanante" && !i.anulada && i.titular_id && !indiceAcomp.has(i.titular_id)) {
+          indiceAcomp.set(i.titular_id, i);
+        }
+      });
+
+      claves = new Map();
+      invitaciones.forEach(i => {
+        const tit = titularDe(i) || i;
+        claves.set(i.id, {
+          orden: normalizarTexto(tit.nombre) + "|" + tit.id + "|" + (i.tipo === "titular" ? "0" : "1") + normalizarTexto(i.nombre),
+          busqueda: normalizarTexto([i.nombre, i.dni, i.legajo, i.mail, tit.nombre, tit.legajo].join(" "))
+        });
+      });
+    }
+
+    function acompananteVigente(titular) {
+      return indiceAcomp.get(titular.id) || null;
+    }
+
+    function estadoGrupo(inv) {
+      const tit = titularDe(inv);
+      if (!tit) return "sin_acomp";
+      const aco = acompananteVigente(tit);
+      if (!aco) return "sin_acomp";
+      const t = !!tit.hora_llegada, a = !!aco.hora_llegada;
+      if (t && a) return "ambos";
+      if (t) return "solo_titular";
+      if (a) return "solo_acomp";
+      return "ninguno";
+    }
+
+    function extraDe(inv) {
+      const tit = titularDe(inv);
+      return (tit && tit.datos_extra) || {};
+    }
+
+    // -----------------------------------------------------------------
+    // Columnas adicionales: filtros, cabecera y formulario
+    // -----------------------------------------------------------------
+    function idColumna(nombre) {
+      return "filtroExtra_" + normalizarTexto(nombre).replace(/[^a-z0-9]/g, "_");
+    }
+
+    function armarFiltrosExtra() {
+      const contenedor = document.getElementById("filtros");
+      COLUMNAS_EXTRA_VISIBLES.forEach(col => {
+        const div = document.createElement("div");
+        div.className = "campo";
+        div.innerHTML = `<label for="${idColumna(col)}">${escaparHtml(col)}</label>
+                         <select id="${idColumna(col)}" data-columna="${escaparHtml(col)}"><option value="">Todas</option></select>`;
+        contenedor.appendChild(div);
+        div.querySelector("select").addEventListener("change", cambioDeFiltro);
+      });
+    }
+
+    function armarOpcionesFiltrosExtra() {
+      COLUMNAS_EXTRA_VISIBLES.forEach(col => {
+        const select = document.getElementById(idColumna(col));
+        const elegido = select.value;
+        const valores = new Set();
+        invitaciones.forEach(i => {
+          if (i.tipo === "titular") {
+            const v = ((i.datos_extra || {})[col] || "").trim();
+            valores.add(v);
+          }
+        });
+        const ordenados = [...valores].filter(v => v !== "").sort((a, b) => a.localeCompare(b, "es"));
+        select.innerHTML = '<option value="">Todas</option>' +
+          ordenados.map(v => `<option value="${escaparHtml(v)}">${escaparHtml(v)}</option>`).join("") +
+          (valores.has("") ? '<option value="__vacio__">(sin dato)</option>' : "");
+        select.value = elegido;
+        if (select.value !== elegido) select.value = "";
+      });
+    }
+
+    function armarCabecera() {
+      const extras = COLUMNAS_EXTRA_VISIBLES.map(c => `<th>${escaparHtml(c)}</th>`).join("");
+      document.getElementById("cabeceraTabla").innerHTML =
+        `<tr><th>Nombre</th><th>DNI</th><th>Legajo</th>${extras}<th>Llegada</th><th>Envío del QR</th><th>Acciones</th></tr>`;
+    }
+
+    function armarCamposExtra() {
+      document.getElementById("camposExtra").innerHTML = COLUMNAS_EXTRA_VISIBLES.map(col => `
+        <div class="campo">
+          <label for="extra_${idColumna(col)}">${escaparHtml(col)}</label>
+          <input id="extra_${idColumna(col)}" data-columna="${escaparHtml(col)}">
+        </div>`).join("");
+    }
+
+    // -----------------------------------------------------------------
+    // Filtros
+    // -----------------------------------------------------------------
+    function cambioDeFiltro() {
+      limiteFilas = FILAS_POR_TANDA;
+      pintar();
+    }
+
+    let temporizadorTexto = null;
+    document.getElementById("filtroTexto").addEventListener("input", () => {
+      clearTimeout(temporizadorTexto);
+      temporizadorTexto = setTimeout(cambioDeFiltro, 250);
+    });
+    ["filtroTipo", "filtroLlegada", "filtroGrupo", "filtroEnvio", "filtroAnuladas"].forEach(id =>
+      document.getElementById(id).addEventListener("change", cambioDeFiltro)
+    );
+
+    document.getElementById("botonLimpiar").addEventListener("click", () => {
+      document.querySelectorAll("#filtros input, #filtros select").forEach(c => c.value = "");
+      document.getElementById("filtroAnuladas").checked = false;
+      cambioDeFiltro();
+    });
+
+    function pasaFiltros(inv) {
+      const verAnuladas = document.getElementById("filtroAnuladas").checked;
+      if (inv.anulada && !verAnuladas) return false;
+
+      const tit = titularDe(inv) || inv;
+
+      const texto = normalizarTexto(document.getElementById("filtroTexto").value);
+      if (texto) {
+        const pajar = claves.get(inv.id).busqueda;
+        const palabras = texto.split(" ");
+        if (!palabras.every(p => pajar.includes(p))) return false;
+      }
+
+      const tipo = document.getElementById("filtroTipo").value;
+      if (tipo && inv.tipo !== tipo) return false;
+
+      const llegada = document.getElementById("filtroLlegada").value;
+      if (llegada === "si" && !inv.hora_llegada) return false;
+      if (llegada === "no" && inv.hora_llegada) return false;
+
+      const grupo = document.getElementById("filtroGrupo").value;
+      if (grupo && estadoGrupo(inv) !== grupo) return false;
+
+      const envio = document.getElementById("filtroEnvio").value;
+      if (envio && tit.estado_envio !== envio) return false;
+
+      const extra = extraDe(inv);
+      for (const col of COLUMNAS_EXTRA_VISIBLES) {
+        const elegido = document.getElementById(idColumna(col)).value;
+        if (!elegido) continue;
+        const valor = (extra[col] || "").trim();
+        if (elegido === "__vacio__" ? valor !== "" : valor !== elegido) return false;
+      }
+      return true;
+    }
+
+    // -----------------------------------------------------------------
+    // Pintar cifras y tabla
+    // -----------------------------------------------------------------
+    function pintarCifras(todas) {
+      const vigentes = todas.filter(i => !i.anulada);
+      const titulares = vigentes.filter(i => i.tipo === "titular");
+      const llegaron = vigentes.filter(i => i.hora_llegada).length;
+      const enviados = titulares.filter(i => i.estado_envio === "enviado").length;
+      const conError = titulares.filter(i => i.estado_envio === "error").length;
+
+      const items = [
+        ["Invitados", vigentes.length],
+        ["Empleados", titulares.length],
+        ["Acompañantes", vigentes.length - titulares.length],
+        ["Llegaron", llegaron],
+        ["Faltan", vigentes.length - llegaron],
+        ["QR enviados", enviados + " / " + titulares.length]
+      ];
+      let html = items.map(([t, v]) => `<li><strong>${v}</strong><span>${t}</span></li>`).join("");
+      if (conError) html += `<li class="destacada"><strong>${conError}</strong><span>Envíos con error</span></li>`;
+      document.getElementById("cifras").innerHTML = html;
+    }
+
+    function claveOrden(inv) {
+      return claves.get(inv.id).orden;
+    }
+
+    function etiquetaEnvio(estado, detalleError) {
+      if (estado === "enviado") return '<span class="etiqueta verde">Enviado</span>';
+      if (estado === "error") return `<span class="etiqueta roja" title="${escaparHtml(detalleError || "")}">Error</span>` +
+                                     (detalleError ? `<span class="sub">${escaparHtml(detalleError.slice(0, 60))}</span>` : "");
+      return '<span class="etiqueta ambar">Pendiente</span>';
+    }
+
+    function pintar() {
+      const todas = [...invitaciones.values()];
+      pintarCifras(todas);
+
+      const visibles = todas.filter(pasaFiltros).sort((a, b) => {
+        const x = claveOrden(a), y = claveOrden(b);
+        return x < y ? -1 : x > y ? 1 : 0;   // las claves ya están normalizadas: comparación directa
+      });
+      const total = todas.filter(i => !i.anulada).length;
+      document.getElementById("contador").textContent = "Mostrando " + visibles.length + " de " + total + " ";
+
+      const activo = eventoActual && eventoActual.estado === "activo";
+      const columnas = 6 + COLUMNAS_EXTRA_VISIBLES.length;
+
+      if (!visibles.length) {
+        document.getElementById("botonVerMas").classList.add("oculto");
+        document.getElementById("cuerpoTabla").innerHTML = `<tr><td colspan="${columnas}">${
+          total ? "Ningún invitado coincide con los filtros." : (puedeEditar && activo ? "Este evento todavía no tiene invitados. Usá «Importar Excel» para cargar la planilla." : "Este evento todavía no tiene invitados.")
+        }</td></tr>`;
+        return;
+      }
+
+      const aDibujar = visibles.slice(0, limiteFilas);
+      const botonMas = document.getElementById("botonVerMas");
+      const restantes = visibles.length - aDibujar.length;
+      botonMas.classList.toggle("oculto", restantes <= 0);
+      botonMas.textContent = "Ver " + Math.min(restantes, FILAS_POR_TANDA) + " más (quedan " + restantes + ")";
+
+      document.getElementById("cuerpoTabla").innerHTML = aDibujar.map(inv => {
+        const tit = titularDe(inv) || inv;
+        const esTitular = inv.tipo === "titular";
+        const aco = esTitular ? acompananteVigente(inv) : null;
+        const extra = extraDe(inv);
+
+        const detalle = esTitular
+          ? (aco ? `<span class="sub">Acompañante: ${escaparHtml(aco.nombre)}</span>` : "")
+          : `<span class="sub">Acompañante de ${escaparHtml(tit.nombre)}</span>`;
+        const anuladaTag = inv.anulada ? ' <span class="etiqueta gris">Anulada</span>' : "";
+
+        const llegada = inv.hora_llegada
+          ? `<span class="etiqueta verde">${new Date(inv.hora_llegada).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })}</span>` +
+            (inv.llegada_manual ? '<span class="sub">manual</span>' : "")
+          : '<span class="texto-suave">—</span>';
+
+        // Acciones según rol y estado
+        const botones = [];
+        if (activo && !inv.anulada && !inv.hora_llegada) {
+          botones.push(`<button class="boton chico" data-accion="llegada" data-id="${inv.id}">Marcar llegada</button>`);
+        }
+        if (activo && puedeEditar) {
+          if (inv.hora_llegada) botones.push(`<button class="boton chico secundario" data-accion="deshacer" data-id="${inv.id}">Deshacer llegada</button>`);
+          if (!inv.anulada && !tit.anulada) botones.push(`<button class="boton chico secundario" data-accion="editar" data-id="${tit.id}">Editar</button>`);
+          if (esTitular && !inv.anulada) {
+            botones.push(`<button class="boton chico secundario" data-accion="qr" data-id="${inv.id}">QR</button>`);
+            botones.push(perfil.rol === "superusuario"
+              ? `<button class="boton chico secundario" data-accion="reenviar" data-id="${inv.id}">Reenviar QR</button>`
+              : `<button class="boton chico secundario" data-accion="pedir-reenvio" data-id="${inv.id}">Solicitar reenvío</button>`);
+          }
+          if (inv.anulada) botones.push(`<button class="boton chico secundario" data-accion="reactivar" data-id="${inv.id}">Reactivar</button>`);
+          else if (!inv.hora_llegada) botones.push(`<button class="boton chico peligro" data-accion="anular" data-id="${inv.id}">Anular</button>`);
+        }
+
+        const celdasExtra = COLUMNAS_EXTRA_VISIBLES.map(c => `<td>${escaparHtml(extra[c] || "")}</td>`).join("");
+
+        return `
+          <tr class="${esTitular ? "" : "es-acompanante"} ${inv.anulada ? "anulada" : ""}">
+            <td>${escaparHtml(inv.nombre)}${anuladaTag}${detalle}</td>
+            <td>${escaparHtml(inv.dni)}</td>
+            <td>${escaparHtml(inv.legajo || "")}</td>
+            ${celdasExtra}
+            <td>${llegada}</td>
+            <td>${esTitular ? etiquetaEnvio(inv.estado_envio, inv.ultimo_error_envio) : '<span class="texto-suave">—</span>'}</td>
+            <td><div class="acciones">${botones.join("")}</div></td>
+          </tr>`;
+      }).join("");
+    }
+
+    // -----------------------------------------------------------------
+    // Acciones de la tabla
+    // -----------------------------------------------------------------
+    document.getElementById("cuerpoTabla").addEventListener("click", async (evento) => {
+      const boton = evento.target.closest("button[data-accion]");
+      if (!boton) return;
+      const inv = invitaciones.get(boton.dataset.id);
+      if (!inv) return;
+      ocultarMensaje("mensaje");
+
+      if (boton.dataset.accion === "editar") {
+        abrirEdicion(inv);
+        return;
+      }
+
+      if (boton.dataset.accion === "qr") {
+        mostrarQR(inv);
+        return;
+      }
+
+      if (boton.dataset.accion === "pedir-reenvio") {
+        const motivo = await pedirComentario({
+          titulo: "Solicitar reenvío del QR",
+          detalle: "Pedirle al superusuario que le reenvíe los QR a " + inv.nombre + " (" + inv.mail + ").",
+          etiqueta: "Comentario para el superusuario (opcional)",
+          boton: "Enviar solicitud"
+        });
+        if (motivo === null) return;
+        const r = await crearSolicitud("reenvio_individual", eventoActual.id, { invitacion_id: inv.id }, motivo);
+        mostrarMensaje("mensaje", r.mensaje, r.ok ? "ok" : "error");
+        return;
+      }
+
+      if (boton.dataset.accion === "reenviar") {
+        if (!confirm("¿Reenviar el mail con los QR a " + inv.nombre + " (" + inv.mail + ")?")) return;
+        const { data, error } = await sb.rpc("crear_envio", { p_evento_id: eventoActual.id, p_tipo: "individual", p_invitacion_id: inv.id });
+        if (error || !data.ok) mostrarMensaje("mensaje", error ? error.message : data.mensaje, "error");
+        else mostrarMensaje("mensaje", "Reenvío en camino a " + inv.mail + ": sale dentro del próximo minuto.", "ok");
+        return;
+      }
+
+      boton.disabled = true;
+      try {
+        if (boton.dataset.accion === "llegada") {
+          if (!confirm("¿Registrar la llegada de " + inv.nombre + "?")) return;
+          const { data, error } = await sb.rpc("registrar_llegada_manual", { p_invitacion_id: inv.id, p_puesto: "Lista de invitados" });
+          if (error) throw error;
+          if (data.resultado === "valido") mostrarMensaje("mensaje", "Llegada registrada: " + inv.nombre + ".", "ok");
+          else if (data.resultado === "duplicado") mostrarMensaje("mensaje", inv.nombre + " ya tenía la llegada registrada.", "aviso");
+          else mostrarMensaje("mensaje", "No se pudo registrar la llegada (" + data.resultado + ").", "error");
+        }
+
+        if (boton.dataset.accion === "deshacer") {
+          if (!confirm("¿Quitar la llegada registrada de " + inv.nombre + "?\n\nUsalo solo si se registró por error.")) return;
+          const { data, error } = await sb.rpc("deshacer_llegada", { p_id: inv.id });
+          if (error) throw error;
+          mostrarMensaje("mensaje", data.ok ? "Se quitó la llegada de " + inv.nombre + "." : data.mensaje, data.ok ? "ok" : "error");
+        }
+
+        if (boton.dataset.accion === "anular" || boton.dataset.accion === "reactivar") {
+          const anular = boton.dataset.accion === "anular";
+          const aco = inv.tipo === "titular" ? acompananteVigente(inv) : null;
+          const pregunta = anular
+            ? "¿Anular la invitación de " + inv.nombre + "?" + (aco ? "\n\nTambién se anula la de su acompañante, " + aco.nombre + "." : "") + "\n\nSu QR deja de servir para ingresar."
+            : "¿Reactivar la invitación de " + inv.nombre + "?";
+          if (!confirm(pregunta)) return;
+          const { data, error } = await sb.rpc("cambiar_anulacion", { p_id: inv.id, p_anular: anular });
+          if (error) throw error;
+          mostrarMensaje("mensaje", data.ok ? (anular ? "Invitación anulada: " : "Invitación reactivada: ") + inv.nombre + "." : data.mensaje, data.ok ? "ok" : "error");
+        }
+
+        await refrescarSiHaceFalta();
+      } catch (e) {
+        mostrarMensaje("mensaje", "No se pudo completar la acción: " + e.message, "error");
+      } finally {
+        boton.disabled = false;
+      }
+    });
+
+    // -----------------------------------------------------------------
+    // Agregar / editar (usa la misma validación que la importación)
+    // -----------------------------------------------------------------
+    document.getElementById("botonAgregar").addEventListener("click", () => abrirEdicion(null));
+
+    // -----------------------------------------------------------------
+    // Ver QR (empleado y acompañante)
+    // -----------------------------------------------------------------
+    function mostrarQR(titular) {
+      const aco = acompananteVigente(titular);
+      const personas = [[titular, "Empleado"]].concat(aco ? [[aco, "Acompañante"]] : []);
+      document.getElementById("tituloQR").textContent = "QR de " + nombreNatural(titular.nombre);
+      document.getElementById("contenidoQR").innerHTML = personas.map(([p, rol]) => {
+        const imagen = imagenQR(p.codigo_qr, 480);
+        const archivo = ("QR - " + nombreNatural(p.nombre) + ".png").replace(/[\\/:*?"<>|]/g, "");
+        return `<div style="text-align: center; width: 240px;">
+                  <img src="${imagen}" alt="QR de ${escaparHtml(p.nombre)}" style="width: 100%; border: 1px solid var(--linea); border-radius: var(--radio);">
+                  <strong style="display: block; margin-top: 6px;">${escaparHtml(nombreNatural(p.nombre))}</strong>
+                  <span class="sub">${rol}${p.hora_llegada ? " · ya ingresó" : ""}</span>
+                  <a class="boton chico secundario" href="${imagen}" download="${escaparHtml(archivo)}" style="margin-top: 6px;">Descargar</a>
+                </div>`;
+      }).join("");
+      document.getElementById("dialogoQR").showModal();
+    }
+
+    // -----------------------------------------------------------------
+    // Exportar a Excel (respeta los filtros aplicados)
+    // -----------------------------------------------------------------
+    document.getElementById("botonExportar").addEventListener("click", () => {
+      const filas = [...invitaciones.values()].filter(pasaFiltros)
+        .sort((a, b) => { const x = claveOrden(a), y = claveOrden(b); return x < y ? -1 : x > y ? 1 : 0; });
+      if (!filas.length) { mostrarMensaje("mensaje", "No hay filas para exportar con los filtros actuales.", "aviso"); return; }
+
+      // Columnas adicionales: las visibles más cualquier otra que tenga algún dato
+      const extras = [...COLUMNAS_EXTRA_VISIBLES];
+      filas.forEach(i => Object.entries(i.datos_extra || {}).forEach(([k, v]) => {
+        if (String(v || "").trim() && !extras.includes(k)) extras.push(k);
+      }));
+
+      const ESTADO_ENVIO = { pendiente: "Pendiente", enviado: "Enviado", error: "Error" };
+      const datos = filas.map(i => {
+        const tit = titularDe(i) || i;
+        const fila = {
+          "Tipo": i.tipo === "titular" ? "Empleado" : "Acompañante",
+          "Nombre": i.nombre,
+          "DNI": i.dni,
+          "Legajo": tit.legajo || "",
+          "Mail": tit.mail || "",
+          "Acompañante de": i.tipo === "titular" ? "" : tit.nombre
+        };
+        extras.forEach(k => { fila[k] = (tit.datos_extra || {})[k] || ""; });
+        Object.assign(fila, {
+          "Llegó": i.hora_llegada ? "Sí" : "No",
+          "Hora de llegada": i.hora_llegada ? new Date(i.hora_llegada).toLocaleString("es-AR") : "",
+          "Registro manual": i.llegada_manual ? "Sí" : "",
+          "Envío del QR": ESTADO_ENVIO[tit.estado_envio] || "",
+          "Anulada": i.anulada ? "Sí" : ""
+        });
+        return fila;
+      });
+
+      const hoja = XLSX.utils.json_to_sheet(datos);
+      hoja["!cols"] = Object.keys(datos[0]).map(k => ({ wch: Math.min(40, Math.max(k.length + 2, ...datos.map(d => String(d[k]).length + 2))) }));
+      hoja["!autofilter"] = { ref: hoja["!ref"] };
+      const libro = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(libro, hoja, "Invitados");
+      XLSX.writeFile(libro, nombreArchivoConFecha("Invitados - " + eventoActual.nombre) + ".xlsx");
+      mostrarMensaje("mensaje", "Se exportaron " + datos.length + " fila(s) con los filtros actuales.", "ok");
+    });
+
+    document.getElementById("botonVerMas").addEventListener("click", () => {
+      limiteFilas += FILAS_POR_TANDA;
+      pintar();
+    });
+
+    const conAcomp = document.getElementById("campoConAcomp");
+    conAcomp.addEventListener("change", () =>
+      document.getElementById("camposAcomp").classList.toggle("oculto", !conAcomp.checked)
+    );
+
+    function abrirEdicion(titular) {
+      const alta = !titular;
+      const aco = alta ? null : acompananteVigente(titular);
+      edicion = { modo: alta ? "alta" : "editar", titular, acomp: aco };
+
+      document.getElementById("tituloDialogo").textContent = alta ? "Agregar invitado" : "Editar invitado";
+      document.getElementById("campoEmpleado").value = alta ? "" : titular.nombre;
+      document.getElementById("campoDni").value = alta ? "" : titular.dni;
+      document.getElementById("campoLegajo").value = alta ? "" : titular.legajo;
+      document.getElementById("campoLegajo").readOnly = !alta;
+      document.getElementById("ayudaLegajo").classList.toggle("oculto", alta);
+      document.getElementById("campoMail").value = alta ? "" : (titular.mail || "");
+
+      document.querySelectorAll("#camposExtra input").forEach(input => {
+        input.value = alta ? "" : ((titular.datos_extra || {})[input.dataset.columna] || "");
+      });
+
+      conAcomp.checked = !!aco;
+      document.getElementById("campoAcompNombre").value = aco ? aco.nombre : "";
+      document.getElementById("campoAcompDni").value = aco ? aco.dni : "";
+      document.getElementById("camposAcomp").classList.toggle("oculto", !aco);
+
+      if (aco && aco.hora_llegada) {
+        mostrarMensaje("mensajeDialogo", "El acompañante ya ingresó: se puede corregir su nombre, pero no quitarlo ni reemplazarlo.", "aviso");
+      } else {
+        ocultarMensaje("mensajeDialogo");
+      }
+      document.getElementById("dialogoInvitado").showModal();
+    }
+
+    document.getElementById("formInvitado").addEventListener("submit", async (evento) => {
+      evento.preventDefault();
+      ocultarMensaje("mensajeDialogo");
+
+      // Se conservan los datos adicionales que no se muestran (por ejemplo, Turno)
+      const extra = edicion.modo === "editar" ? { ...(edicion.titular.datos_extra || {}) } : {};
+      document.querySelectorAll("#camposExtra input").forEach(input => {
+        extra[input.dataset.columna] = input.value.trim();
+      });
+
+      const fila = {
+        fila: 0,
+        empleado: document.getElementById("campoEmpleado").value.trim().replace(/\s+/g, " "),
+        dni: normalizarDni(document.getElementById("campoDni").value),
+        legajo: document.getElementById("campoLegajo").value.trim(),
+        mail: document.getElementById("campoMail").value.replace(/\s+/g, "").toLowerCase(),
+        acompanante: conAcomp.checked ? "si" : "no",
+        acomp_nombre: conAcomp.checked ? document.getElementById("campoAcompNombre").value.trim().replace(/\s+/g, " ") : "",
+        acomp_dni: conAcomp.checked ? normalizarDni(document.getElementById("campoAcompDni").value) : "",
+        extra
+      };
+
+      const parametros = {
+        p_evento_id: eventoActual.id,
+        p_filas: [fila],
+        p_modo: edicion.modo === "alta" ? "agregar" : "actualizar"
+      };
+
+      const boton = document.getElementById("botonGuardar");
+      boton.disabled = true;
+      try {
+        // 1) Revisar
+        const { data: previa, error: errorPrevia } = await sb.rpc("importar_invitados", { ...parametros, p_aplicar: false });
+        if (errorPrevia) throw errorPrevia;
+
+        if (!previa.ok) {
+          mostrarMensaje("mensajeDialogo", previa.errores.map(e => e.mensaje).join(" "), "error");
+          return;
+        }
+        if (edicion.modo === "alta" && previa.resumen.omitidas > 0) {
+          mostrarMensaje("mensajeDialogo", "Ya hay un empleado con el legajo " + fila.legajo + " en este evento. Buscalo en la lista y editalo.", "error");
+          return;
+        }
+        if (!previa.acciones.length) {
+          mostrarMensaje("mensajeDialogo", "No hay cambios para guardar.", "aviso");
+          return;
+        }
+
+        // 2) Guardar
+        const { data, error } = await sb.rpc("importar_invitados", { ...parametros, p_aplicar: true });
+        if (error) throw error;
+        if (!data.ok) {
+          mostrarMensaje("mensajeDialogo", data.errores.map(e => e.mensaje).join(" "), "error");
+          return;
+        }
+
+        document.getElementById("dialogoInvitado").close();
+        mostrarMensaje("mensaje", fila.empleado + ": " + previa.acciones[0].descripcion + ".", "ok");
+        await refrescarSiHaceFalta();
+      } catch (e) {
+        mostrarMensaje("mensajeDialogo", "No se pudo guardar: " + e.message, "error");
+      } finally {
+        boton.disabled = false;
+      }
+    });
+
+    document.querySelectorAll("[data-cerrar]").forEach(b =>
+      b.addEventListener("click", () => b.closest("dialog").close())
+    );
+  </script>
+</body>
+</html>

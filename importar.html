@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Importar invitados · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+  <script src="js/excel.js"></script>
+</head>
+<body>
+  <header id="encabezado"></header>
+
+  <main>
+    <p><a href="eventos.html" id="enlaceVolver">‹ Volver a eventos</a></p>
+    <h1>Importar invitados</h1>
+    <p id="nombreEvento" class="texto-suave"></p>
+    <div id="mensaje" class="mensaje oculto" role="status"></div>
+
+    <!-- ===== Paso 1: archivo ===== -->
+    <section class="panel" id="panelArchivo">
+      <h2>Planilla de invitados</h2>
+      <div class="paso">
+        <div class="campo">
+          <label for="archivo">Archivo Excel (.xlsx)</label>
+          <input id="archivo" type="file" accept=".xlsx,.xls">
+        </div>
+        <a class="boton secundario" href="plantilla/Plantilla_invitados_RRHH.xlsx" download>Descargar plantilla</a>
+      </div>
+      <p id="infoArchivo" class="texto-suave oculto" style="margin-top: 12px;"></p>
+    </section>
+
+    <!-- ===== Paso 2: modo ===== -->
+    <section class="panel oculto" id="panelModo">
+      <h2>¿Qué querés hacer?</h2>
+      <div class="accesos">
+        <button type="button" class="acceso" data-modo="agregar" style="text-align: left; font: inherit; cursor: pointer;">
+          <strong>Solo agregar nuevos</strong>
+          <span>Da de alta a los empleados que todavía no están en el evento. A los que ya están no los toca.</span>
+        </button>
+        <button type="button" class="acceso" data-modo="actualizar" style="text-align: left; font: inherit; cursor: pointer;">
+          <strong>Agregar y actualizar</strong>
+          <span>Da de alta a los nuevos y actualiza los datos de los existentes. Los QR ya generados se mantienen.</span>
+        </button>
+      </div>
+      <p class="texto-suave" style="margin: 12px 0 0;">Primero vas a ver una vista previa. No se guarda nada hasta que confirmes.</p>
+    </section>
+
+    <!-- ===== Paso 3: vista previa ===== -->
+    <section class="panel oculto" id="panelPrevia">
+      <h2 id="tituloPrevia">Vista previa</h2>
+      <ul class="cifras" id="cifras"></ul>
+      <div id="contenidoPrevia"></div>
+      <div class="acciones" id="accionesPrevia" style="margin-top: 20px;"></div>
+    </section>
+  </main>
+
+  <script>
+    const idEvento = new URLSearchParams(location.search).get("evento");
+
+    // Si se llegó desde Invitados, el enlace de vuelta lleva ahí
+    const desdeInvitados = new URLSearchParams(location.search).get("desde") === "invitados";
+    if (desdeInvitados && idEvento) {
+      const volver = document.getElementById("enlaceVolver");
+      volver.href = "invitados.html?evento=" + encodeURIComponent(idEvento);
+      volver.textContent = "‹ Volver a invitados";
+    }
+    let lectura = null;     // resultado de leer el Excel
+    let modoActual = null;  // "agregar" o "actualizar"
+
+    const NOMBRE_MODO = { agregar: "Solo agregar nuevos", actualizar: "Agregar y actualizar" };
+
+    // -----------------------------------------------------------------
+    // Carga inicial
+    // -----------------------------------------------------------------
+    (async () => {
+      const perfil = await requerirSesion(["administracion", "superusuario"]);
+      if (!perfil) return;
+
+      if (!idEvento) {
+        bloquear("No se indicó el evento. Volvé a Eventos y usá el botón «Importar Excel».");
+        return;
+      }
+
+      const { data: evento, error } = await sb.from("eventos").select("nombre, fecha, estado").eq("id", idEvento).maybeSingle();
+      if (error || !evento) {
+        bloquear("No se encontró el evento.");
+        return;
+      }
+
+      document.getElementById("nombreEvento").textContent =
+        evento.nombre + " · " + new Date(evento.fecha + "T00:00:00").toLocaleDateString("es-AR");
+
+      if (evento.estado !== "activo") {
+        bloquear("Este evento está cerrado. Para importar invitados, reactivalo desde Eventos.");
+      }
+    })();
+
+    function bloquear(texto) {
+      mostrarMensaje("mensaje", texto, "aviso");
+      document.getElementById("panelArchivo").classList.add("oculto");
+    }
+
+    // -----------------------------------------------------------------
+    // Paso 1: leer el archivo
+    // -----------------------------------------------------------------
+    document.getElementById("archivo").addEventListener("change", async (evento) => {
+      ocultarMensaje("mensaje");
+      document.getElementById("panelModo").classList.add("oculto");
+      document.getElementById("panelPrevia").classList.add("oculto");
+      document.getElementById("infoArchivo").classList.add("oculto");
+      lectura = null;
+
+      const archivo = evento.target.files[0];
+      if (!archivo) return;
+
+      try {
+        lectura = await leerExcel(archivo);
+      } catch (e) {
+        mostrarMensaje("mensaje", "No se pudo leer el archivo. Verificá que sea un Excel (.xlsx) válido.", "error");
+        return;
+      }
+
+      if (lectura.erroresArchivo.length) {
+        mostrarMensaje("mensaje", lectura.erroresArchivo.join(" "), "error");
+        lectura = null;
+        return;
+      }
+
+      const info = document.getElementById("infoArchivo");
+      info.textContent =
+        "Hoja «" + lectura.hoja + "»: " + lectura.filas.length + " fila(s) con datos." +
+        (lectura.columnasExtra.length ? " Columnas adicionales: " + lectura.columnasExtra.join(", ") + "." : "");
+      info.classList.remove("oculto");
+      document.getElementById("panelModo").classList.remove("oculto");
+    });
+
+    // -----------------------------------------------------------------
+    // Paso 2: elegir modo -> vista previa
+    // -----------------------------------------------------------------
+    document.querySelectorAll("[data-modo]").forEach(boton =>
+      boton.addEventListener("click", () => previsualizar(boton.dataset.modo))
+    );
+
+    async function previsualizar(modo) {
+      if (!lectura) return;
+      modoActual = modo;
+      ocultarMensaje("mensaje");
+
+      const panel = document.getElementById("panelPrevia");
+      panel.classList.remove("oculto");
+      document.getElementById("tituloPrevia").textContent = "Vista previa · " + NOMBRE_MODO[modo];
+      document.getElementById("cifras").innerHTML = "";
+      document.getElementById("contenidoPrevia").innerHTML = '<p class="texto-suave">Revisando la planilla…</p>';
+      document.getElementById("accionesPrevia").innerHTML = "";
+
+      const { data, error } = await sb.rpc("importar_invitados", {
+        p_evento_id: idEvento,
+        p_filas: lectura.filas,
+        p_modo: modo,
+        p_aplicar: false
+      });
+
+      if (error) {
+        document.getElementById("contenidoPrevia").innerHTML = "";
+        mostrarMensaje("mensaje", "No se pudo revisar la planilla: " + error.message, "error");
+        return;
+      }
+
+      pintarResultado(data);
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    // -----------------------------------------------------------------
+    // Pintar resultado (vista previa o errores)
+    // -----------------------------------------------------------------
+    function pintarCifras(r, ok) {
+      const items = [
+        ["Filas leídas", r.filas],
+        ["Altas", r.altas],
+        ["Actualizaciones", r.actualizaciones],
+        ["Sin cambios", r.sin_cambios],
+        ["Ya existentes (omitidos)", r.omitidas],
+        ["QR nuevos", r.qr_nuevos],
+        ["A reenviar", r.reenvios, r.reenvios > 0]
+      ];
+      if (!ok) items.push(["Errores", r.errores, true]);
+
+      document.getElementById("cifras").innerHTML = items
+        .filter(([texto, valor]) => valor > 0 || texto === "Filas leídas" || texto === "Errores")
+        .map(([texto, valor, destacar]) =>
+          `<li class="${destacar ? "destacada" : ""}"><strong>${valor}</strong><span>${texto}</span></li>`)
+        .join("");
+    }
+
+    function tablaFilas(lista, columnaTexto, campoTexto) {
+      const filas = lista.map(x => `
+        <tr>
+          <td class="col-fila">${x.fila ?? "—"}</td>
+          <td>${escaparHtml(x.empleado || "")}</td>
+          <td>${escaparHtml(x[campoTexto])}</td>
+        </tr>`).join("");
+      return `
+        <div class="lista-tabla">
+          <table>
+            <thead><tr><th>Fila</th><th>Empleado</th><th>${columnaTexto}</th></tr></thead>
+            <tbody>${filas}</tbody>
+          </table>
+        </div>`;
+    }
+
+    function pintarResultado(data) {
+      const contenido = document.getElementById("contenidoPrevia");
+      const acciones = document.getElementById("accionesPrevia");
+      const avisos = data.avisos || [];
+      let html = "";
+
+      pintarCifras(data.resumen || {}, data.ok);
+
+      // ----- Con errores: no se puede importar -----
+      if (!data.ok) {
+        html += `<div class="mensaje error">La planilla tiene ${data.errores.length} error(es). No se importó nada.
+                 Corregí el Excel, guardalo y volvé a elegir el archivo.</div>`;
+        html += tablaFilas(data.errores, "Error", "mensaje");
+        if (avisos.length) {
+          html += `<details><summary>Avisos (${avisos.length})</summary>${tablaFilas(avisos, "Aviso", "mensaje")}</details>`;
+        }
+        contenido.innerHTML = html;
+        acciones.innerHTML = "";
+        return;
+      }
+
+      // ----- Sin errores: mostrar qué se va a hacer -----
+      const cambios = data.acciones || [];
+      if (avisos.length) {
+        html += `<div class="mensaje aviso">Hay ${avisos.length} aviso(s). No impiden importar, pero conviene revisarlos.</div>`;
+        html += `<details open><summary>Avisos (${avisos.length})</summary>${tablaFilas(avisos, "Aviso", "mensaje")}</details>`;
+      }
+
+      if (cambios.length) {
+        html += `<h3 style="margin-top: 20px;">Qué se va a hacer (${cambios.length})</h3>`;
+        html += tablaFilas(cambios, "Detalle", "descripcion");
+      }
+
+      if ((data.omitidas || []).length) {
+        html += `<details><summary>Ya están cargados y no se modifican (${data.omitidas.length})</summary>
+                 ${tablaFilas(data.omitidas.map(o => ({ ...o, detalle: "Ya existe en el evento" })), "Detalle", "detalle")}</details>`;
+      }
+
+      if (!cambios.length) {
+        html += `<div class="mensaje ok">No hay nada para importar: todos los empleados de la planilla ya están cargados y sin cambios.</div>`;
+        contenido.innerHTML = html;
+        acciones.innerHTML = "";
+        return;
+      }
+
+      contenido.innerHTML = html;
+      acciones.innerHTML = `
+        <button class="boton" type="button" id="botonConfirmar">Confirmar importación</button>
+        <button class="boton secundario" type="button" id="botonCancelar">Cancelar</button>`;
+      document.getElementById("botonConfirmar").addEventListener("click", confirmar);
+      document.getElementById("botonCancelar").addEventListener("click", () => {
+        document.getElementById("panelPrevia").classList.add("oculto");
+      });
+    }
+
+    // -----------------------------------------------------------------
+    // Paso 3: confirmar
+    // -----------------------------------------------------------------
+    async function confirmar() {
+      const boton = document.getElementById("botonConfirmar");
+      boton.disabled = true;
+      boton.textContent = "Importando…";
+
+      const { data, error } = await sb.rpc("importar_invitados", {
+        p_evento_id: idEvento,
+        p_filas: lectura.filas,
+        p_modo: modoActual,
+        p_aplicar: true
+      });
+
+      if (error) {
+        mostrarMensaje("mensaje", "No se pudo importar: " + error.message, "error");
+        boton.disabled = false;
+        boton.textContent = "Confirmar importación";
+        return;
+      }
+
+      if (!data.ok) {
+        // Algo cambió entre la vista previa y la confirmación
+        pintarResultado(data);
+        return;
+      }
+
+      const r = data.resumen;
+      let texto = "Importación terminada: " + r.altas + " alta(s), " + r.actualizaciones + " actualización(es), " +
+                  r.qr_nuevos + " QR nuevo(s).";
+      if (r.reenvios > 0) texto += " " + r.reenvios + " empleado(s) quedaron pendientes de reenvío del QR.";
+
+      document.getElementById("panelPrevia").classList.add("oculto");
+      document.getElementById("panelModo").classList.add("oculto");
+      document.getElementById("infoArchivo").classList.add("oculto");
+      document.getElementById("archivo").value = "";
+      lectura = null;
+      mostrarMensaje("mensaje", texto, "ok");
+      const enlace = document.createElement("a");
+      enlace.href = "invitados.html?evento=" + encodeURIComponent(idEvento);
+      enlace.textContent = "Ver la lista de invitados";
+      enlace.style.marginLeft = "8px";
+      document.getElementById("mensaje").appendChild(enlace);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Inicio · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+</head>
+<body>
+  <header id="encabezado"></header>
+
+  <main>
+    <h1 id="saludo">Inicio</h1>
+    <p id="eventoActivo" class="oculto"></p>
+    <div class="accesos" id="accesos"></div>
+  </main>
+
+  <script>
+    // Accesos de la pantalla de inicio.
+    // "listo: false" se muestra atenuado hasta que se construya en su etapa.
+    const ACCESOS = [
+      { pagina: "escanear.html", titulo: "Escanear QR",        detalle: "Registrar la llegada de los invitados.",               roles: ["recepcion", "administracion", "superusuario"], listo: true  },
+      { pagina: "invitados.html", titulo: "Invitados",         detalle: "Buscar, filtrar y ver quién llegó.",                    roles: ["recepcion", "administracion", "superusuario"], listo: true  },
+      { pagina: "eventos.html",  titulo: "Eventos",            detalle: "Crear eventos e importar la planilla de invitados.",   roles: ["administracion", "superusuario"],              listo: true  },
+      { pagina: "envios.html",   titulo: "Envío de QR",        detalle: "Mandar a cada empleado su QR y el de su acompañante.", roles: ["administracion", "superusuario"],              listo: true  },
+      { pagina: "solicitudes.html", titulo: "Solicitudes",     detalle: "Pedirle acciones al superusuario y ver en qué quedaron.", roles: ["administracion"],                          listo: true  },
+      { pagina: "solicitudes.html", titulo: "Solicitudes",     detalle: "Aprobar o rechazar los pedidos de administración.",      roles: ["superusuario"],                            listo: true  },
+      { pagina: "usuarios.html", titulo: "Usuarios",           detalle: "Dar de alta, cambiar roles y desactivar usuarios.",    roles: ["superusuario"],                                listo: true  }
+    ];
+
+    (async () => {
+      const perfil = await requerirSesion();
+      if (!perfil) return;
+
+      document.getElementById("saludo").textContent = "Hola, " + perfil.nombre.split(" ")[0];
+
+      // Evento activo (si hay)
+      const { data: evento } = await sb.from("eventos").select("nombre, fecha").eq("estado", "activo").maybeSingle();
+      const avisoEvento = document.getElementById("eventoActivo");
+      avisoEvento.classList.remove("oculto");
+      avisoEvento.textContent = evento
+        ? "Evento activo: " + evento.nombre + " (" + new Date(evento.fecha + "T00:00:00").toLocaleDateString("es-AR") + ")"
+        : "No hay ningún evento activo en este momento.";
+
+      document.getElementById("accesos").innerHTML = ACCESOS
+        .filter(a => a.roles.includes(perfil.rol))
+        .map(a => `
+          <a class="acceso${a.listo ? "" : " pendiente"}" href="${a.listo ? a.pagina : "#"}"${a.listo ? "" : ' aria-disabled="true" tabindex="-1"'}>
+            <strong>${a.titulo}</strong>
+            <span>${a.listo ? a.detalle : "Disponible en una próxima etapa."}</span>
+          </a>`)
+        .join("");
+    })();
+  </script>
+</body>
+</html>

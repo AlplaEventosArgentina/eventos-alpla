@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Envío de QR · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+</head>
+<body>
+  <header id="encabezado"></header>
+
+  <main>
+    <h1>Envío de QR</h1>
+    <p id="nombreEvento" class="texto-suave"></p>
+    <div id="mensaje" class="mensaje oculto" role="status"></div>
+
+    <ul class="cifras" id="cifras"></ul>
+
+    <!-- ===== Nuevo envío ===== -->
+    <section class="panel" id="panelNuevo">
+      <h2 id="tituloNuevo">Nuevo envío</h2>
+      <p id="resumenNuevo"></p>
+
+      <div class="campo">
+        <label class="check"><input type="radio" name="cuando" value="ahora" checked> Enviar ahora</label>
+        <label class="check"><input type="radio" name="cuando" value="programar"> Programar para una fecha y hora</label>
+      </div>
+      <div class="campo oculto" id="campoProgramado" style="max-width: 280px;">
+        <label for="programadoPara">Fecha y hora de inicio</label>
+        <input id="programadoPara" type="datetime-local">
+      </div>
+      <div class="campo" id="campoSimulacion">
+        <label class="check"><input type="checkbox" id="simulacion"> Modo simulación</label>
+        <span class="ayuda">Hace todo el recorrido (tandas, tope diario, avance) pero no manda ningún mail ni cambia el estado de los invitados. Sirve para probar con volumen.</span>
+      </div>
+      <div class="campo oculto" id="campoMotivoEnvio">
+        <label for="motivoEnvio">Comentario para el superusuario (opcional)</label>
+        <textarea id="motivoEnvio" rows="2" maxlength="500"></textarea>
+      </div>
+      <button class="boton" type="button" id="botonCrear">Crear envío</button>
+    </section>
+
+    <!-- ===== Envíos ===== -->
+    <section class="panel">
+      <h2>Envíos</h2>
+      <p class="texto-suave">El avance se actualiza solo. Los envíos arrancan dentro del minuto siguiente a la hora indicada.</p>
+      <div class="tabla-contenedor">
+        <table>
+          <thead><tr><th>Creado</th><th>Tipo</th><th>Inicio</th><th>Estado</th><th>Avance</th><th>Detalle</th><th>Acciones</th></tr></thead>
+          <tbody id="cuerpoEnvios"><tr><td colspan="7">Cargando…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== Errores ===== -->
+    <section class="panel oculto" id="panelErrores">
+      <h2>Envíos con error</h2>
+      <div class="tabla-contenedor lista-tabla">
+        <table>
+          <thead><tr><th>Empleado</th><th>Mail</th><th>Error</th></tr></thead>
+          <tbody id="cuerpoErrores"></tbody>
+        </table>
+      </div>
+      <p class="texto-suave" style="margin-top: 12px;" id="ayudaErrores">Corregí el mail desde Invitados si hace falta. Después volvé a ponerlos como pendientes y creá un envío nuevo.</p>
+      <button class="boton secundario solo-super" type="button" id="botonReintentar">Volver a poner como pendientes</button>
+    </section>
+
+    <!-- ===== Prueba (solo superusuario) ===== -->
+    <section class="panel solo-super">
+      <h2>Mail de prueba</h2>
+      <p class="texto-suave">Manda un mail de muestra, con los datos de un invitado real, a la dirección que indiques. No cambia ningún estado.</p>
+      <div class="paso">
+        <div class="campo">
+          <label for="mailPrueba">Mail de destino</label>
+          <input id="mailPrueba" type="email" placeholder="tu.mail@ejemplo.com">
+        </div>
+        <button class="boton secundario" type="button" id="botonPrueba">Enviar prueba</button>
+      </div>
+    </section>
+
+    <!-- ===== Configuración ===== -->
+    <section class="panel">
+      <h2>Configuración</h2>
+      <div class="fila-campos">
+        <div class="campo">
+          <label for="cfgRemitente">Nombre del remitente</label>
+          <input id="cfgRemitente" maxlength="60">
+          <span class="ayuda">Lo que ve el empleado como remitente, por ejemplo «Eventos ALPLA».</span>
+        </div>
+        <div class="campo solo-super">
+          <label for="cfgTope">Tope de mails cada 24 horas</label>
+          <input id="cfgTope" type="number" min="1" max="500">
+          <span class="ayuda">Arrancá con 150. Cuando la cuenta tenga unas semanas de uso, se puede subir hasta 450.</span>
+        </div>
+        <div class="campo solo-super">
+          <label for="cfgUrl">Dirección de esta web</label>
+          <input id="cfgUrl" placeholder="https://registro-qr-eventos.netlify.app">
+          <span class="ayuda">Para el link de descarga que va en el mail.</span>
+        </div>
+      </div>
+      <div class="campo solo-super">
+        <label class="check"><input type="checkbox" id="cfgAutoservicio"> Habilitar la descarga de QR con DNI y legajo</label>
+        <span class="ayuda" id="ayudaAutoservicio"></span>
+      </div>
+      <button class="boton secundario solo-super" type="button" id="botonGuardarConfig">Guardar configuración</button>
+
+      <!-- Administración: estado de la descarga con DNI y legajo, y pedido de cambio -->
+      <div class="campo solo-admin oculto">
+        <p id="estadoAutoservicio" style="margin: 0 0 8px;"></p>
+        <p id="linkAutoservicio" class="ayuda oculto" style="margin: 0 0 12px; font-size: .9rem;"></p>
+        <button class="boton secundario" type="button" id="botonPedirAutoservicio" style="align-self: flex-start;"></button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let evento = null;
+    let temporizador = null;
+    let esSuper = false;
+    let autoservicioHabilitado = false;
+
+    const NOMBRE_TIPO = { masivo: "Masivo", individual: "Reenvío individual", prueba: "Prueba" };
+    const NOMBRE_ESTADO = {
+      programado: '<span class="etiqueta tinta">Programado</span>',
+      en_curso:   '<span class="etiqueta ambar">En curso</span>',
+      pausado:    '<span class="etiqueta gris">Pausado</span>',
+      completado: '<span class="etiqueta verde">Completado</span>',
+      cancelado:  '<span class="etiqueta gris">Cancelado</span>'
+    };
+
+    // -----------------------------------------------------------------
+    // Carga inicial
+    // -----------------------------------------------------------------
+    (async () => {
+      const perfil = await requerirSesion(["administracion", "superusuario"]);
+      if (!perfil) return;
+      esSuper = perfil.rol === "superusuario";
+      if (!esSuper) prepararVistaAdministracion();
+
+      const { data } = await sb.from("eventos").select("id, nombre, fecha").eq("estado", "activo").maybeSingle();
+      if (!data) {
+        mostrarMensaje("mensaje", "No hay ningún evento activo. Activá un evento para enviar los QR.", "aviso");
+        document.getElementById("panelNuevo").classList.add("oculto");
+      } else {
+        evento = data;
+        document.getElementById("nombreEvento").textContent =
+          data.nombre + " · " + new Date(data.fecha + "T00:00:00").toLocaleDateString("es-AR");
+      }
+
+      await cargarConfig();
+      await actualizar();
+      programarActualizacion();
+    })();
+
+    // -----------------------------------------------------------------
+    // Administración: ve todo, pero los envíos y la configuración
+    // los pide al superusuario mediante solicitudes
+    // -----------------------------------------------------------------
+    function prepararVistaAdministracion() {
+      document.querySelectorAll(".solo-super").forEach(el => el.remove());
+      document.querySelectorAll(".solo-admin").forEach(el => el.classList.remove("oculto"));
+      document.getElementById("campoSimulacion").remove();
+      document.getElementById("tituloNuevo").textContent = "Solicitar envío";
+      document.getElementById("campoMotivoEnvio").classList.remove("oculto");
+      document.getElementById("botonCrear").textContent = "Enviar solicitud";
+      document.getElementById("cfgRemitente").disabled = true;
+      document.getElementById("ayudaErrores").textContent =
+        "Corregí el mail desde Invitados si hace falta. Para volver a enviarles el QR, pedile al superusuario que los reintente.";
+    }
+
+    function programarActualizacion() {
+      clearInterval(temporizador);
+      temporizador = setInterval(() => { if (!document.hidden) actualizar(); }, 5000);
+    }
+
+    async function actualizar() {
+      if (!evento) return;
+      await Promise.all([cargarCifras(), cargarEnvios(), cargarErrores()]);
+    }
+
+    // -----------------------------------------------------------------
+    // Cifras
+    // -----------------------------------------------------------------
+    let pendientes = 0, topeActual = 150;
+
+    async function cargarCifras() {
+      const base = () => sb.from("invitaciones").select("id", { count: "exact", head: true })
+        .eq("evento_id", evento.id).eq("tipo", "titular").eq("anulada", false);
+      const hace24 = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+
+      const [total, enviados, pend, conError, ultimas24] = await Promise.all([
+        base(),
+        base().eq("estado_envio", "enviado"),
+        base().eq("estado_envio", "pendiente"),
+        base().eq("estado_envio", "error"),
+        sb.from("envios_detalle").select("id, envios!inner(simulacion)", { count: "exact", head: true })
+          .eq("envios.simulacion", false).eq("resultado", "enviado").gt("fecha", hace24)
+      ]);
+
+      pendientes = pend.count || 0;
+      document.getElementById("cifras").innerHTML = [
+        ["Empleados", total.count],
+        ["QR enviados", enviados.count],
+        ["Pendientes", pendientes],
+        ["Con error", conError.count, conError.count > 0],
+        ["Enviados en 24 h", (ultimas24.count || 0) + " / " + topeActual]
+      ].map(([t, v, d]) => `<li class="${d ? "destacada" : ""}"><strong>${v ?? "—"}</strong><span>${t}</span></li>`).join("");
+
+      const dias = Math.max(1, Math.ceil(pendientes / topeActual));
+      document.getElementById("resumenNuevo").textContent = pendientes
+        ? `Se van a enviar ${pendientes} mail(s): uno por empleado con el QR pendiente, con su QR y el de su acompañante. ` +
+          (dias > 1 ? `Con el tope de ${topeActual} por día, se reparte en unos ${dias} días automáticamente.` : "Entra en un solo día.")
+        : "No hay empleados con el QR pendiente de envío.";
+    }
+
+    // -----------------------------------------------------------------
+    // Lista de envíos
+    // -----------------------------------------------------------------
+    async function cargarEnvios() {
+      const { data, error } = await sb.from("envios")
+        .select("id, tipo, simulacion, programado_para, estado, enviados, errores, mensaje, creado_en, mail_destino")
+        .eq("evento_id", evento.id)
+        .order("creado_en", { ascending: false })
+        .limit(20);
+      if (error) return;
+
+      document.getElementById("cuerpoEnvios").innerHTML = data.length ? data.map(e => {
+        const acciones = [];
+        if (esSuper && ["programado", "en_curso"].includes(e.estado)) acciones.push(`<button class="boton chico secundario" data-accion="pausar" data-id="${e.id}">Pausar</button>`);
+        if (esSuper && e.estado === "pausado") acciones.push(`<button class="boton chico" data-accion="reanudar" data-id="${e.id}">Reanudar</button>`);
+        if (esSuper && ["programado", "en_curso", "pausado"].includes(e.estado)) acciones.push(`<button class="boton chico peligro" data-accion="cancelar" data-id="${e.id}">Cancelar</button>`);
+
+        const tipo = NOMBRE_TIPO[e.tipo] + (e.simulacion ? ' <span class="etiqueta gris">Simulación</span>' : "") +
+                     (e.tipo === "prueba" && e.mail_destino ? `<span class="sub">${escaparHtml(e.mail_destino)}</span>` : "");
+        return `<tr>
+          <td>${formatearFecha(e.creado_en)}</td>
+          <td>${tipo}</td>
+          <td>${formatearFecha(e.programado_para)}</td>
+          <td>${NOMBRE_ESTADO[e.estado]}</td>
+          <td>${e.enviados} ${e.simulacion ? "simulados" : "enviados"}${e.errores ? `<span class="sub">${e.errores} con error</span>` : ""}</td>
+          <td style="max-width: 320px;">${escaparHtml(e.mensaje || "")}</td>
+          <td><div class="acciones">${acciones.join("")}</div></td>
+        </tr>`;
+      }).join("") : '<tr><td colspan="7">Todavía no hay envíos.</td></tr>';
+    }
+
+    document.getElementById("cuerpoEnvios").addEventListener("click", async (e) => {
+      const boton = e.target.closest("button[data-accion]");
+      if (!boton) return;
+      if (boton.dataset.accion === "cancelar" && !confirm("¿Cancelar este envío? Los mails ya enviados no se pueden deshacer.")) return;
+      boton.disabled = true;
+      const { data, error } = await sb.rpc("cambiar_estado_envio", { p_envio_id: boton.dataset.id, p_accion: boton.dataset.accion });
+      if (error || !data.ok) mostrarMensaje("mensaje", error ? error.message : data.mensaje, "error");
+      await actualizar();
+    });
+
+    // -----------------------------------------------------------------
+    // Errores
+    // -----------------------------------------------------------------
+    async function cargarErrores() {
+      const { data } = await sb.from("invitaciones")
+        .select("nombre, mail, ultimo_error_envio")
+        .eq("evento_id", evento.id).eq("tipo", "titular").eq("anulada", false).eq("estado_envio", "error")
+        .order("nombre").limit(200);
+      const panel = document.getElementById("panelErrores");
+      panel.classList.toggle("oculto", !data || !data.length);
+      if (!data || !data.length) return;
+      document.getElementById("cuerpoErrores").innerHTML = data.map(i =>
+        `<tr><td>${escaparHtml(i.nombre)}</td><td>${escaparHtml(i.mail)}</td><td>${escaparHtml(i.ultimo_error_envio || "")}</td></tr>`).join("");
+    }
+
+    document.getElementById("botonReintentar")?.addEventListener("click", async () => {
+      const { data, error } = await sb.rpc("reintentar_errores_envio", { p_evento_id: evento.id });
+      if (error) { mostrarMensaje("mensaje", error.message, "error"); return; }
+      mostrarMensaje("mensaje", data.cantidad + " empleado(s) volvieron a quedar pendientes. Creá un envío nuevo para mandarles el QR.", "ok");
+      await actualizar();
+    });
+
+    // -----------------------------------------------------------------
+    // Crear envío
+    // -----------------------------------------------------------------
+    document.querySelectorAll('input[name="cuando"]').forEach(r => r.addEventListener("change", () => {
+      document.getElementById("campoProgramado").classList.toggle("oculto",
+        document.querySelector('input[name="cuando"]:checked').value !== "programar");
+    }));
+
+    document.getElementById("botonCrear").addEventListener("click", async () => {
+      ocultarMensaje("mensaje");
+      const programar = document.querySelector('input[name="cuando"]:checked').value === "programar";
+      const simulacion = esSuper && document.getElementById("simulacion").checked;
+      let cuando = new Date();
+
+      if (programar) {
+        const valor = document.getElementById("programadoPara").value;
+        if (!valor) { mostrarMensaje("mensaje", "Elegí la fecha y hora de inicio.", "error"); return; }
+        cuando = new Date(valor);
+        if (cuando < new Date()) { mostrarMensaje("mensaje", "La fecha y hora tienen que ser futuras.", "error"); return; }
+      }
+
+      if (!esSuper) {
+        const boton = document.getElementById("botonCrear");
+        boton.disabled = true;
+        const r = await crearSolicitud("envio_masivo", evento.id,
+          { programado_para: programar ? cuando.toISOString() : null },
+          document.getElementById("motivoEnvio").value);
+        boton.disabled = false;
+        mostrarMensaje("mensaje", r.mensaje, r.ok ? "ok" : "error");
+        if (r.ok) document.getElementById("motivoEnvio").value = "";
+        return;
+      }
+
+      const pregunta = (simulacion ? "SIMULACIÓN: no se va a mandar ningún mail.\n\n" : "") +
+        `¿${programar ? "Programar" : "Iniciar"} el envío de ${pendientes} mail(s)` +
+        (programar ? ` para el ${cuando.toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}` : "") + "?";
+      if (!confirm(pregunta)) return;
+
+      const boton = document.getElementById("botonCrear");
+      boton.disabled = true;
+      const { data, error } = await sb.rpc("crear_envio", {
+        p_evento_id: evento.id, p_tipo: "masivo", p_programado_para: cuando.toISOString(), p_simulacion: simulacion
+      });
+      boton.disabled = false;
+
+      if (error || !data.ok) { mostrarMensaje("mensaje", error ? error.message : data.mensaje, "error"); return; }
+      mostrarMensaje("mensaje", programar ? "Envío programado." : "Envío creado: arranca dentro del próximo minuto.", "ok");
+      await actualizar();
+    });
+
+    // -----------------------------------------------------------------
+    // Mail de prueba
+    // -----------------------------------------------------------------
+    document.getElementById("botonPrueba")?.addEventListener("click", async () => {
+      const mail = document.getElementById("mailPrueba").value.trim();
+      const { data, error } = await sb.rpc("crear_envio", {
+        p_evento_id: evento.id, p_tipo: "prueba", p_mail_destino: mail
+      });
+      if (error || !data.ok) { mostrarMensaje("mensaje", error ? error.message : data.mensaje, "error"); return; }
+      mostrarMensaje("mensaje", "Mail de prueba en camino a " + mail + ": llega en uno o dos minutos.", "ok");
+      await actualizar();
+    });
+
+    // -----------------------------------------------------------------
+    // Configuración
+    // -----------------------------------------------------------------
+    async function cargarConfig() {
+      const { data } = await sb.from("config_envio").select("*").maybeSingle();
+      if (!data) return;
+      topeActual = data.tope_diario;
+      autoservicioHabilitado = data.autoservicio_habilitado;
+      document.getElementById("cfgRemitente").value = data.remitente_nombre || "";
+      if (esSuper) {
+        document.getElementById("cfgTope").value = data.tope_diario;
+        document.getElementById("cfgUrl").value = data.url_sitio || location.origin;
+        document.getElementById("cfgAutoservicio").checked = data.autoservicio_habilitado;
+        pintarAyudaAutoservicio();
+      } else {
+        document.getElementById("estadoAutoservicio").innerHTML = "Descarga de QR con DNI y legajo: " +
+          (data.autoservicio_habilitado ? '<span class="etiqueta verde">Habilitada</span>' : '<span class="etiqueta gris">Deshabilitada</span>');
+        document.getElementById("botonPedirAutoservicio").textContent =
+          data.autoservicio_habilitado ? "Solicitar que se deshabilite" : "Solicitar que se habilite";
+
+        // Con la descarga habilitada, administración ve el link para compartirlo
+        const link = document.getElementById("linkAutoservicio");
+        link.classList.toggle("oculto", !data.autoservicio_habilitado);
+        if (data.autoservicio_habilitado) {
+          const url = (data.url_sitio || location.origin).replace(/\/$/, "") + "/mi-qr.html";
+          link.innerHTML = `Los empleados entran a <a href="${escaparHtml(url)}" target="_blank" rel="noopener">${escaparHtml(url)}</a> y descargan su QR.
+            <button type="button" class="boton chico secundario" id="botonCopiarLink" style="margin-left: 6px;">Copiar link</button>`;
+          document.getElementById("botonCopiarLink").addEventListener("click", async (e) => {
+            try {
+              await navigator.clipboard.writeText(url);
+              e.currentTarget.textContent = "¡Copiado!";
+            } catch (err) {
+              e.currentTarget.textContent = "Copialo a mano";
+            }
+          });
+        }
+      }
+    }
+
+    document.getElementById("botonPedirAutoservicio").addEventListener("click", async () => {
+      const habilitar = !autoservicioHabilitado;
+      const motivo = await pedirComentario({
+        titulo: habilitar ? "Solicitar habilitar la descarga" : "Solicitar deshabilitar la descarga",
+        detalle: (habilitar ? "Pedirle al superusuario que habilite" : "Pedirle al superusuario que deshabilite") +
+                 " la descarga de QR con DNI y legajo.",
+        etiqueta: "Comentario para el superusuario (opcional)",
+        boton: "Enviar solicitud"
+      });
+      if (motivo === null) return;
+      const r = await crearSolicitud("autoservicio", null, { habilitar }, motivo);
+      mostrarMensaje("mensaje", r.mensaje, r.ok ? "ok" : "error");
+    });
+
+    function pintarAyudaAutoservicio() {
+      const url = (document.getElementById("cfgUrl").value || location.origin).replace(/\/$/, "") + "/mi-qr.html";
+      document.getElementById("ayudaAutoservicio").innerHTML =
+        `Los empleados entran a <a href="${escaparHtml(url)}" target="_blank" rel="noopener">${escaparHtml(url)}</a> y descargan su QR. Habilitalo solo mientras haga falta.`;
+    }
+    document.getElementById("cfgUrl")?.addEventListener("input", pintarAyudaAutoservicio);
+
+    document.getElementById("botonGuardarConfig")?.addEventListener("click", async () => {
+      const tope = parseInt(document.getElementById("cfgTope").value, 10);
+      if (!(tope >= 1 && tope <= 500)) { mostrarMensaje("mensaje", "El tope tiene que estar entre 1 y 500.", "error"); return; }
+      const remitente = document.getElementById("cfgRemitente").value.trim() || "Invitaciones";
+      const url = document.getElementById("cfgUrl").value.trim().replace(/\/$/, "");
+
+      const { error } = await sb.from("config_envio").update({
+        remitente_nombre: remitente,
+        tope_diario: tope,
+        url_sitio: url || null,
+        autoservicio_habilitado: document.getElementById("cfgAutoservicio").checked,
+        actualizado_en: new Date().toISOString()
+      }).eq("id", true);
+
+      if (error) { mostrarMensaje("mensaje", "No se pudo guardar: " + error.message, "error"); return; }
+      topeActual = tope;
+      mostrarMensaje("mensaje", "Configuración guardada.", "ok");
+      await actualizar();
+    });
+  </script>
+</body>
+</html>

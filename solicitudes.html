@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Solicitudes · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+</head>
+<body>
+  <header id="encabezado"></header>
+
+  <main>
+    <h1>Solicitudes</h1>
+    <p id="explicacion" class="texto-suave"></p>
+    <div id="mensaje" class="mensaje oculto" role="status"></div>
+
+    <div class="barra-evento">
+      <div class="campo">
+        <label for="filtroEstado">Mostrar</label>
+        <select id="filtroEstado">
+          <option value="pendiente">Pendientes</option>
+          <option value="">Todas</option>
+          <option value="aprobada">Aprobadas</option>
+          <option value="rechazada">Rechazadas</option>
+          <option value="cancelada">Canceladas</option>
+        </select>
+      </div>
+      <span id="enVivo" class="en-vivo">Conectando…</span>
+    </div>
+
+    <div id="lista"><p>Cargando…</p></div>
+  </main>
+
+  <script>
+    let perfil = null;
+    let esSuper = false;
+    let solicitudes = [];
+
+    const ESTADOS = {
+      pendiente: '<span class="etiqueta ambar">Pendiente</span>',
+      aprobada:  '<span class="etiqueta verde">Aprobada</span>',
+      rechazada: '<span class="etiqueta roja">Rechazada</span>',
+      cancelada: '<span class="etiqueta gris">Cancelada</span>'
+    };
+    const TIPOS = {
+      envio_masivo: "Envío de QR",
+      reenvio_individual: "Reenvío de QR",
+      autoservicio: "Descarga con DNI y legajo",
+      alta_evento: "Alta de evento",
+      baja_evento: "Cierre de evento"
+    };
+
+    (async () => {
+      perfil = await requerirSesion(["administracion", "superusuario"]);
+      if (!perfil) return;
+      esSuper = perfil.rol === "superusuario";
+
+      document.getElementById("explicacion").textContent = esSuper
+        ? "Pedidos de administración. Al aprobar, la acción se ejecuta en el momento; si no se puede (por ejemplo, porque ya hay un evento activo), la solicitud sigue pendiente y te avisa el motivo."
+        : "Acá ves tus pedidos y los del resto de administración. Las solicitudes nuevas se hacen desde Eventos, Envíos e Invitados.";
+
+      await cargar();
+      suscribir();
+    })();
+
+    document.getElementById("filtroEstado").addEventListener("change", cargar);
+
+    async function cargar() {
+      const estado = document.getElementById("filtroEstado").value;
+      let consulta = sb.from("solicitudes")
+        .select("id, tipo, estado, descripcion, motivo, respuesta, resultado, creado_en, resuelto_en, creado_por, " +
+                "pidio:perfiles!solicitudes_creado_por_fkey(nombre), resolvio:perfiles!solicitudes_resuelto_por_fkey(nombre)")
+        .order("creado_en", { ascending: estado !== "pendiente" ? false : true })
+        .limit(200);
+      if (estado) consulta = consulta.eq("estado", estado);
+
+      const { data, error } = await consulta;
+      if (error) {
+        mostrarMensaje("mensaje", "No se pudieron cargar las solicitudes: " + error.message, "error");
+        return;
+      }
+      solicitudes = data;
+      pintar();
+      if (esSuper) actualizarContadorSolicitudes();
+    }
+
+    function pintar() {
+      const lista = document.getElementById("lista");
+      if (!solicitudes.length) {
+        lista.innerHTML = '<p class="texto-suave">No hay solicitudes para mostrar.</p>';
+        return;
+      }
+      lista.innerHTML = solicitudes.map(s => {
+        const botones = [];
+        if (s.estado === "pendiente" && esSuper) {
+          botones.push(`<button class="boton chico" data-accion="aprobar" data-id="${s.id}">Aprobar y ejecutar</button>`);
+          botones.push(`<button class="boton chico peligro" data-accion="rechazar" data-id="${s.id}">Rechazar</button>`);
+        }
+        if (s.estado === "pendiente" && !esSuper && s.creado_por === perfil.id) {
+          botones.push(`<button class="boton chico secundario" data-accion="cancelar" data-id="${s.id}">Cancelar mi solicitud</button>`);
+        }
+        return `
+          <article class="solicitud ${s.estado}">
+            <div class="cabecera">
+              <span class="texto-suave">${TIPOS[s.tipo]} · pedida por ${escaparHtml(s.pidio ? s.pidio.nombre : "—")} el ${formatearFecha(s.creado_en)}</span>
+              ${ESTADOS[s.estado]}
+            </div>
+            <div class="descripcion">${escaparHtml(s.descripcion)}</div>
+            ${s.motivo ? `<p class="dato"><strong>Motivo:</strong> ${escaparHtml(s.motivo)}</p>` : ""}
+            ${s.resultado && s.estado !== "pendiente" ? `<p class="dato"><strong>Resultado:</strong> ${escaparHtml(s.resultado)}` +
+               (s.resolvio ? ` (${escaparHtml(s.resolvio.nombre)}, ${formatearFecha(s.resuelto_en)})` : "") + `</p>` : ""}
+            ${s.respuesta ? `<p class="dato"><strong>Respuesta:</strong> ${escaparHtml(s.respuesta)}</p>` : ""}
+            ${botones.length ? `<div class="acciones">${botones.join("")}</div>` : ""}
+          </article>`;
+      }).join("");
+    }
+
+    document.getElementById("lista").addEventListener("click", async (e) => {
+      const boton = e.target.closest("button[data-accion]");
+      if (!boton) return;
+      const s = solicitudes.find(x => x.id === boton.dataset.id);
+      ocultarMensaje("mensaje");
+
+      if (boton.dataset.accion === "cancelar") {
+        if (!confirm("¿Cancelar esta solicitud?")) return;
+        const { data, error } = await sb.rpc("cancelar_solicitud", { p_id: s.id });
+        if (error || !data.ok) mostrarMensaje("mensaje", error ? error.message : data.mensaje, "error");
+        else mostrarMensaje("mensaje", "Solicitud cancelada.", "ok");
+        await cargar();
+        return;
+      }
+
+      const aprobar = boton.dataset.accion === "aprobar";
+      const comentario = await pedirComentario({
+        titulo: aprobar ? "Aprobar y ejecutar" : "Rechazar solicitud",
+        detalle: s.descripcion + (aprobar ? ". Se ejecuta en este momento." : ""),
+        etiqueta: aprobar ? "Comentario para quien la pidió (opcional)" : "Motivo del rechazo (opcional)",
+        boton: aprobar ? "Aprobar y ejecutar" : "Rechazar",
+        peligro: !aprobar
+      });
+      if (comentario === null) return;
+
+      boton.disabled = true;
+      const { data, error } = await sb.rpc("resolver_solicitud", { p_id: s.id, p_aprobar: aprobar, p_respuesta: comentario });
+      if (error) mostrarMensaje("mensaje", error.message, "error");
+      else if (!data.ok) mostrarMensaje("mensaje", "No se pudo aprobar: " + data.mensaje + " La solicitud sigue pendiente.", "error");
+      else mostrarMensaje("mensaje", aprobar ? "Aprobada: " + data.resultado : "Solicitud rechazada.", "ok");
+      await cargar();
+    });
+
+    // Actualización en vivo: aparece al instante cualquier solicitud nueva o resuelta
+    function suscribir() {
+      const indicador = document.getElementById("enVivo");
+      sb.channel("solicitudes")
+        .on("postgres_changes", { event: "*", schema: "public", table: "solicitudes" }, () => cargar())
+        .subscribe((estado) => {
+          if (estado === "SUBSCRIBED") { indicador.className = "en-vivo conectado"; indicador.textContent = "Actualización en vivo"; }
+          else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(estado)) { indicador.className = "en-vivo"; indicador.textContent = "Sin actualización en vivo"; }
+        });
+    }
+  </script>
+</body>
+</html>

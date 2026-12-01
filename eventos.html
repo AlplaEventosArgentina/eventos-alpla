@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Eventos · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header id="encabezado"></header>
+
+  <main>
+    <h1>Eventos</h1>
+    <div id="mensaje" class="mensaje oculto" role="status"></div>
+
+    <!-- ===== Nuevo evento ===== -->
+    <section class="panel">
+      <h2 id="tituloNuevo">Nuevo evento</h2>
+      <p class="texto-suave" id="ayudaNuevo">Solo puede haber un evento activo. Para crear uno nuevo, primero cerrá el actual.</p>
+      <form id="formNuevo" novalidate>
+        <div class="fila-campos">
+          <div class="campo">
+            <label for="nuevoNombre">Nombre</label>
+            <input id="nuevoNombre" required placeholder="Fiesta de fin de año 2026">
+          </div>
+          <div class="campo">
+            <label for="nuevaFecha">Fecha</label>
+            <input id="nuevaFecha" type="date" required>
+          </div>
+          <div class="campo">
+            <label for="nuevoLugar">Lugar</label>
+            <input id="nuevoLugar">
+          </div>
+        </div>
+        <div class="campo oculto" id="campoMotivoNuevo">
+          <label for="motivoNuevo">Comentario para el superusuario (opcional)</label>
+          <textarea id="motivoNuevo" rows="2" maxlength="500"></textarea>
+        </div>
+        <button class="boton" type="submit" id="botonCrear">Crear evento</button>
+      </form>
+    </section>
+
+    <!-- ===== Listado ===== -->
+    <section class="panel">
+      <h2>Todos los eventos</h2>
+      <div class="tabla-contenedor">
+        <table>
+          <thead>
+            <tr><th>Evento</th><th>Fecha</th><th>Lugar</th><th>Estado</th><th>Invitados</th><th>Llegaron</th><th>Acciones</th></tr>
+          </thead>
+          <tbody id="cuerpoTabla">
+            <tr><td colspan="7">Cargando…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <!-- ===== Backup (solo superusuario) ===== -->
+  <section class="panel oculto" id="panelBackup">
+    <h2>Backup</h2>
+    <p class="texto-suave">Descarga una copia de todos los datos: eventos, invitados, ingresos, envíos, solicitudes y el registro de cambios.
+      El Excel es para consultar; el archivo JSON es la copia completa, útil para restaurar si algún día hiciera falta.
+      Conviene descargarlo después de cada evento.</p>
+    <div class="acciones">
+      <button class="boton secundario" type="button" id="botonBackupExcel">Descargar backup en Excel</button>
+      <button class="boton secundario" type="button" id="botonBackupJson">Descargar backup completo (JSON)</button>
+    </div>
+    <p id="estadoBackup" class="texto-suave" style="margin-top: 12px;"></p>
+  </section>
+  </main>
+
+
+  <!-- ===== Diálogo: editar ===== -->
+  <dialog id="dialogoEditar">
+    <form id="formEditar" method="dialog" novalidate>
+      <h2>Editar evento</h2>
+      <div id="mensajeEditar" class="mensaje oculto" role="alert"></div>
+      <div class="campo">
+        <label for="editarNombre">Nombre</label>
+        <input id="editarNombre" required>
+      </div>
+      <div class="campo">
+        <label for="editarFecha">Fecha</label>
+        <input id="editarFecha" type="date" required>
+      </div>
+      <div class="campo">
+        <label for="editarLugar">Lugar</label>
+        <input id="editarLugar">
+      </div>
+      <div class="acciones">
+        <button class="boton" type="submit">Guardar cambios</button>
+        <button class="boton secundario" type="button" data-cerrar>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    let eventos = [];
+    let idSeleccionado = null;
+    let esSuper = false;
+
+    (async () => {
+      const perfil = await requerirSesion(["administracion", "superusuario"]);
+      if (!perfil) return;
+      esSuper = perfil.rol === "superusuario";
+
+      if (esSuper) {
+        document.getElementById("panelBackup").classList.remove("oculto");
+      } else {
+        // Administración pide el alta al superusuario
+        document.getElementById("panelBackup").remove();
+        document.getElementById("tituloNuevo").textContent = "Solicitar un evento nuevo";
+        document.getElementById("ayudaNuevo").textContent =
+          "Crear, cerrar y reactivar eventos lo hace el superusuario. Completá los datos y le llega como solicitud.";
+        document.getElementById("campoMotivoNuevo").classList.remove("oculto");
+        document.getElementById("botonCrear").textContent = "Enviar solicitud";
+      }
+      await cargarEventos();
+    })();
+
+    function fechaLegible(fecha) {
+      return fecha ? new Date(fecha + "T00:00:00").toLocaleDateString("es-AR") : "";
+    }
+
+    async function cargarEventos() {
+      const { data, error } = await sb
+        .from("resumen_eventos")
+        .select("*")
+        .order("fecha", { ascending: false });
+
+      if (error) {
+        mostrarMensaje("mensaje", "No se pudieron cargar los eventos: " + error.message, "error");
+        return;
+      }
+      eventos = data;
+      pintarTabla();
+    }
+
+    function pintarTabla() {
+      const filas = eventos.map(ev => {
+        const activo = ev.estado === "activo";
+        const estado = activo
+          ? '<span class="etiqueta verde">Activo</span>'
+          : '<span class="etiqueta gris">Cerrado</span>';
+        const acciones = activo
+          ? `<a class="boton chico" href="importar.html?evento=${ev.id}">Importar Excel</a>
+             <a class="boton chico secundario" href="invitados.html?evento=${ev.id}">Ver invitados</a>
+             <button class="boton chico secundario" data-accion="editar" data-id="${ev.id}">Editar</button>
+             ${esSuper
+                ? `<button class="boton chico peligro" data-accion="cerrar" data-id="${ev.id}">Cerrar</button>`
+                : `<button class="boton chico secundario" data-accion="pedir-cierre" data-id="${ev.id}">Solicitar cierre</button>`}`
+          : `<a class="boton chico secundario" href="invitados.html?evento=${ev.id}">Ver invitados</a>
+             <button class="boton chico secundario" data-accion="editar" data-id="${ev.id}">Editar</button>
+             ${esSuper
+                ? `<button class="boton chico secundario" data-accion="reactivar" data-id="${ev.id}">Reactivar</button>`
+                : `<button class="boton chico secundario" data-accion="pedir-reactivacion" data-id="${ev.id}">Solicitar reactivación</button>`}`;
+
+        return `
+          <tr>
+            <td>${escaparHtml(ev.nombre)}</td>
+            <td>${fechaLegible(ev.fecha)}</td>
+            <td>${escaparHtml(ev.lugar || "")}</td>
+            <td>${estado}</td>
+            <td>${ev.invitados} <span class="texto-suave">(${ev.titulares} + ${ev.acompanantes} acomp.)</span></td>
+            <td>${ev.llegados}</td>
+            <td><div class="acciones">${acciones}</div></td>
+          </tr>`;
+      }).join("");
+
+      document.getElementById("cuerpoTabla").innerHTML =
+        filas || '<tr><td colspan="7">Todavía no hay eventos. Creá el primero con el formulario de arriba.</td></tr>';
+    }
+
+    function mensajeEventoActivo(error) {
+      return error && error.message && error.message.includes("un_solo_evento_activo")
+        ? "Ya hay un evento activo. Cerralo antes de crear o reactivar otro."
+        : (error ? error.message : "");
+    }
+
+    // -----------------------------------------------------------------
+    // Crear
+    // -----------------------------------------------------------------
+    document.getElementById("formNuevo").addEventListener("submit", async (evento) => {
+      evento.preventDefault();
+      ocultarMensaje("mensaje");
+
+      const nombre = document.getElementById("nuevoNombre").value.trim();
+      const fecha = document.getElementById("nuevaFecha").value;
+      const lugar = document.getElementById("nuevoLugar").value.trim();
+
+      if (!nombre || !fecha) {
+        mostrarMensaje("mensaje", "Completá el nombre y la fecha.", "error");
+        return;
+      }
+
+      const boton = document.getElementById("botonCrear");
+
+      if (!esSuper) {
+        boton.disabled = true;
+        const r = await crearSolicitud("alta_evento", null, { nombre, fecha, lugar }, document.getElementById("motivoNuevo").value);
+        boton.disabled = false;
+        mostrarMensaje("mensaje", r.mensaje, r.ok ? "ok" : "error");
+        if (r.ok) evento.target.reset();
+        return;
+      }
+
+      boton.disabled = true;
+      const { error } = await sb.from("eventos").insert({ nombre, fecha, lugar: lugar || null });
+      boton.disabled = false;
+
+      if (error) {
+        mostrarMensaje("mensaje", mensajeEventoActivo(error), "error");
+        return;
+      }
+      mostrarMensaje("mensaje", "Evento creado: " + nombre + ". Ya podés importar la planilla de invitados.", "ok");
+      evento.target.reset();
+      await cargarEventos();
+    });
+
+    // -----------------------------------------------------------------
+    // Acciones de la tabla
+    // -----------------------------------------------------------------
+    document.getElementById("cuerpoTabla").addEventListener("click", async (evento) => {
+      const boton = evento.target.closest("button[data-accion]");
+      if (!boton) return;
+
+      idSeleccionado = boton.dataset.id;
+      const ev = eventos.find(x => x.id === idSeleccionado);
+      ocultarMensaje("mensaje");
+
+      if (boton.dataset.accion === "editar") {
+        document.getElementById("editarNombre").value = ev.nombre;
+        document.getElementById("editarFecha").value = ev.fecha;
+        document.getElementById("editarLugar").value = ev.lugar || "";
+        ocultarMensaje("mensajeEditar");
+        document.getElementById("dialogoEditar").showModal();
+        return;
+      }
+
+      if (boton.dataset.accion === "pedir-cierre" || boton.dataset.accion === "pedir-reactivacion") {
+        const cierre = boton.dataset.accion === "pedir-cierre";
+        const motivo = await pedirComentario({
+          titulo: cierre ? "Solicitar cierre del evento" : "Solicitar reactivación del evento",
+          detalle: (cierre ? "Pedirle al superusuario que cierre «" : "Pedirle al superusuario que reactive «") + ev.nombre + "».",
+          etiqueta: "Comentario para el superusuario (opcional)",
+          boton: "Enviar solicitud"
+        });
+        if (motivo === null) return;
+        const r = await crearSolicitud(cierre ? "baja_evento" : "alta_evento", ev.id, {}, motivo);
+        mostrarMensaje("mensaje", r.mensaje, r.ok ? "ok" : "error");
+        return;
+      }
+
+      const cerrar = boton.dataset.accion === "cerrar";
+      const pregunta = cerrar
+        ? "¿Cerrar «" + ev.nombre + "»?\n\nNo se van a poder registrar más ingresos ni importar invitados. Los datos quedan guardados y podés reactivarlo después."
+        : "¿Reactivar «" + ev.nombre + "»?";
+      if (!confirm(pregunta)) return;
+
+      boton.disabled = true;
+      const { error } = await sb
+        .from("eventos")
+        .update({ estado: cerrar ? "cerrado" : "activo" })
+        .eq("id", ev.id);
+
+      if (error) {
+        mostrarMensaje("mensaje", mensajeEventoActivo(error), "error");
+        boton.disabled = false;
+        return;
+      }
+      mostrarMensaje("mensaje", (cerrar ? "Evento cerrado: " : "Evento reactivado: ") + ev.nombre + ".", "ok");
+      await cargarEventos();
+    });
+
+    // -----------------------------------------------------------------
+    // Diálogo: editar
+    // -----------------------------------------------------------------
+    document.getElementById("formEditar").addEventListener("submit", async (evento) => {
+      evento.preventDefault();
+      const nombre = document.getElementById("editarNombre").value.trim();
+      const fecha = document.getElementById("editarFecha").value;
+      const lugar = document.getElementById("editarLugar").value.trim();
+
+      if (!nombre || !fecha) {
+        mostrarMensaje("mensajeEditar", "El nombre y la fecha son obligatorios.", "error");
+        return;
+      }
+
+      const { error } = await sb
+        .from("eventos")
+        .update({ nombre, fecha, lugar: lugar || null })
+        .eq("id", idSeleccionado);
+
+      if (error) {
+        mostrarMensaje("mensajeEditar", error.message, "error");
+        return;
+      }
+      document.getElementById("dialogoEditar").close();
+      mostrarMensaje("mensaje", "Cambios guardados.", "ok");
+      await cargarEventos();
+    });
+
+    // -----------------------------------------------------------------
+    // Backup
+    // -----------------------------------------------------------------
+
+    async function juntarDatos() {
+      const estado = document.getElementById("estadoBackup");
+      const tablas = [
+        ["eventos", "*", "creado_en"],
+        ["invitaciones", "*", "creado_en"],
+        ["escaneos", "*", "id"],
+        ["envios", "*", "creado_en"],
+        ["envios_detalle", "*", "id"],
+        ["perfiles", "id, nombre, rol, activo, creado_en", "creado_en"]
+      ];
+      tablas.push(["cambios", "*", "id"], ["solicitudes", "*", "creado_en"]);
+
+      const datos = {};
+      for (const [tabla, columnas, orden] of tablas) {
+        estado.textContent = "Descargando " + tabla + "…";
+        datos[tabla] = await traerTodo(() => sb.from(tabla).select(columnas).order(orden));
+      }
+      estado.textContent = "";
+      return datos;
+    }
+
+    function descargar(nombre, contenido, tipo) {
+      const blob = new Blob([contenido], { type: tipo });
+      const enlace = document.createElement("a");
+      enlace.href = URL.createObjectURL(blob);
+      enlace.download = nombre;
+      document.body.appendChild(enlace);
+      enlace.click();
+      enlace.remove();
+      setTimeout(() => URL.revokeObjectURL(enlace.href), 5000);
+    }
+
+    async function hacerBackup(formato, boton) {
+      boton.disabled = true;
+      ocultarMensaje("mensaje");
+      try {
+        const datos = await juntarDatos();
+        const base = nombreArchivoConFecha("Backup Eventos ALPLA");
+
+        if (formato === "json") {
+          const copia = { generado_en: new Date().toISOString(), version: 1, datos };
+          descargar(base + ".json", JSON.stringify(copia, null, 1), "application/json");
+        } else {
+          const nombresEvento = new Map(datos.eventos.map(e => [e.id, e.nombre]));
+          const plano = (filas) => filas.map(f => {
+            const fila = {};
+            Object.entries(f).forEach(([k, v]) => {
+              if (k === "evento_id") fila["evento"] = nombresEvento.get(v) || v;
+              else if (v !== null && typeof v === "object") fila[k] = JSON.stringify(v);
+              else fila[k] = v;
+            });
+            return fila;
+          });
+          const libro = XLSX.utils.book_new();
+          Object.entries(datos).forEach(([tabla, filas]) => {
+            const hoja = XLSX.utils.json_to_sheet(filas.length ? plano(filas) : [{ "(sin datos)": "" }]);
+            XLSX.utils.book_append_sheet(libro, hoja, tabla.slice(0, 31));
+          });
+          XLSX.writeFile(libro, base + ".xlsx");
+        }
+        const total = Object.values(datos).reduce((n, f) => n + f.length, 0);
+        mostrarMensaje("mensaje", "Backup descargado: " + total + " registros.", "ok");
+      } catch (e) {
+        mostrarMensaje("mensaje", "No se pudo armar el backup: " + e.message, "error");
+      } finally {
+        boton.disabled = false;
+      }
+    }
+
+    document.getElementById("botonBackupExcel")?.addEventListener("click", e => hacerBackup("excel", e.currentTarget));
+    document.getElementById("botonBackupJson")?.addEventListener("click", e => hacerBackup("json", e.currentTarget));
+
+    document.querySelectorAll("[data-cerrar]").forEach(b =>
+      b.addEventListener("click", () => b.closest("dialog").close())
+    );
+  </script>
+</body>
+</html>
