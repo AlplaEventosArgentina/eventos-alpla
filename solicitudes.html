@@ -64,7 +64,7 @@
       esSuper = perfil.rol === "superusuario";
 
       document.getElementById("explicacion").textContent = esSuper
-        ? "Pedidos de administración. Al aprobar, la acción se ejecuta en el momento; si no se puede (por ejemplo, porque ya hay un evento activo), la solicitud sigue pendiente y te avisa el motivo."
+        ? "Pedidos de administración. Al aprobar, la acción se ejecuta en el momento; si no se puede (por ejemplo, porque el evento ya se cerró), la solicitud sigue pendiente y te avisa el motivo."
         : "Acá ves tus pedidos y los del resto de administración. Las solicitudes nuevas se hacen desde Eventos, Envíos e Invitados.";
 
       await cargar();

@@ -29,6 +29,11 @@
     <!-- ===== Antes de empezar ===== -->
     <section class="panel" id="panelInicio">
       <div class="campo">
+        <label for="eventoPuesto">Evento</label>
+        <select id="eventoPuesto"></select>
+        <span class="ayuda">Solo se aceptan los QR de este evento.</span>
+      </div>
+      <div class="campo">
         <label for="puesto">Nombre de este puesto</label>
         <input id="puesto" maxlength="40" placeholder="Ej.: Puerta principal">
         <span class="ayuda">Queda registrado en cada ingreso. Se recuerda en este celular.</span>
@@ -95,6 +100,8 @@
     let audio = null;
     let temporizadorCierre = null;
     let reintento = null;      // función para reintentar si falló la conexión
+    let eventosActivos = [];
+    const CLAVE_EVENTO = "registroqr_evento_celular";
 
     // =================================================================
     // Carga inicial
@@ -105,16 +112,18 @@
 
       try { document.getElementById("puesto").value = localStorage.getItem(CLAVE_PUESTO) || ""; } catch (e) {}
 
-      const { data, error } = await sb.from("eventos").select("id, nombre").eq("estado", "activo").maybeSingle();
-      if (error || !data) {
+      let activos = [];
+      try { activos = await cargarEventosActivos(); } catch (e) { activos = []; }
+      if (!activos.length) {
         mostrarMensaje("mensaje", "No hay ningún evento activo. No se puede registrar ingresos.", "aviso");
         document.getElementById("panelInicio").classList.add("oculto");
         document.getElementById("panelBusqueda").classList.add("oculto");
         return;
       }
-      eventoActivo = data;
-      document.getElementById("nombreEvento").textContent = data.nombre;
-      await actualizarContador();
+      eventosActivos = activos;
+      const selector = document.getElementById("eventoPuesto");
+      elegirEvento(armarSelectorEvento(selector, activos, CLAVE_EVENTO));
+      selector.addEventListener("change", () => elegirEvento(eventosActivos.find(ev => ev.id === selector.value)));
 
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         mostrarMensaje("mensaje", "Este navegador no permite usar la cámara. Probá con Chrome (Android) o Safari (iPhone). Mientras tanto, podés registrar ingresos con la búsqueda.", "aviso");
@@ -122,7 +131,19 @@
       }
     })();
 
+    // Cambio de evento: título, contador y búsqueda pasan a ese evento
+    function elegirEvento(ev) {
+      eventoActivo = ev;
+      recordarEvento(CLAVE_EVENTO, ev.id);
+      document.getElementById("nombreEvento").textContent = ev.nombre;
+      document.getElementById("contador").textContent = "";
+      document.getElementById("busqueda").value = "";
+      document.getElementById("resultadosBusqueda").innerHTML = "";
+      actualizarContador();
+    }
+
     async function actualizarContador() {
+      if (!eventoActivo) return;
       const base = () => sb.from("invitaciones").select("id", { count: "exact", head: true })
         .eq("evento_id", eventoActivo.id).eq("anulada", false);
       const [total, llegados] = await Promise.all([base(), base().not("hora_llegada", "is", null)]);
@@ -275,7 +296,7 @@
       document.getElementById("estadoVisor").textContent = "Verificando…";
 
       const puesto = document.getElementById("puesto").value.trim() || null;
-      const { data, error } = await sb.rpc("registrar_escaneo", { p_codigo: codigo, p_puesto: puesto });
+      const { data, error } = await sb.rpc("registrar_escaneo", { p_codigo: codigo, p_puesto: puesto, p_evento_id: eventoActivo.id });
 
       if (error) {
         reintento = () => procesarCodigo(codigo);
@@ -328,7 +349,14 @@
           break;
         case "otro_evento":
           titulo = "QR de otro evento";
-          detalle.push("Este código corresponde a un evento anterior.");
+          if (data.evento_del_qr && data.evento_del_qr_activo) {
+            detalle.push("Este QR es de «" + data.evento_del_qr + "».");
+            detalle.push("Este puesto registra «" + eventoActivo.nombre + "».");
+          } else if (data.evento_del_qr) {
+            detalle.push("Este QR es de «" + data.evento_del_qr + "», que ya no está activo.");
+          } else {
+            detalle.push("Este código corresponde a un evento que no está activo.");
+          }
           break;
         case "inexistente":
           titulo = "QR no válido";
@@ -452,7 +480,7 @@
         lista.innerHTML = "";
         return;
       }
-      const { data, error } = await sb.rpc("buscar_invitados", { p_texto: texto });
+      const { data, error } = await sb.rpc("buscar_invitados", { p_texto: texto, p_evento_id: eventoActivo.id });
       if (error) {
         lista.innerHTML = `<li>No se pudo buscar: ${escaparHtml(error.message)}</li>`;
         return;

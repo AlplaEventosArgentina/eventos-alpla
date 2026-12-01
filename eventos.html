@@ -25,7 +25,7 @@
     <!-- ===== Nuevo evento ===== -->
     <section class="panel">
       <h2 id="tituloNuevo">Nuevo evento</h2>
-      <p class="texto-suave" id="ayudaNuevo">Solo puede haber un evento activo. Para crear uno nuevo, primero cerrá el actual.</p>
+      <p class="texto-suave" id="ayudaNuevo">Puede haber varios eventos activos a la vez. Cada uno tiene sus propios invitados y QR.</p>
       <form id="formNuevo" novalidate>
         <div class="fila-campos">
           <div class="campo">
@@ -180,9 +180,7 @@
     }
 
     function mensajeEventoActivo(error) {
-      return error && error.message && error.message.includes("un_solo_evento_activo")
-        ? "Ya hay un evento activo. Cerralo antes de crear o reactivar otro."
-        : (error ? error.message : "");
+      return error ? error.message : "";
     }
 
     // -----------------------------------------------------------------

@@ -260,3 +260,50 @@ function nombreArchivoConFecha(base) {
   const fecha = hoy.getFullYear() + "-" + String(hoy.getMonth() + 1).padStart(2, "0") + "-" + String(hoy.getDate()).padStart(2, "0");
   return (base + " - " + fecha).replace(/[\\/:*?"<>|]/g, "");
 }
+
+// ---------------------------------------------------------------------
+// Eventos activos (puede haber más de uno a la vez)
+// ---------------------------------------------------------------------
+async function cargarEventosActivos() {
+  const { data, error } = await sb.from("eventos")
+    .select("id, nombre, fecha, lugar")
+    .eq("estado", "activo")
+    .order("fecha").order("nombre");
+  if (error) throw error;
+  return data;
+}
+
+function textoEvento(ev) {
+  return ev.nombre + " (" + new Date(ev.fecha + "T00:00:00").toLocaleDateString("es-AR") + ")";
+}
+
+// Llena un <select> con los eventos activos y elige el último usado en este
+// dispositivo (o el primero). Devuelve el evento elegido.
+function armarSelectorEvento(select, eventos, claveRecordar) {
+  let recordado = null;
+  try { recordado = claveRecordar ? localStorage.getItem(claveRecordar) : null; } catch (e) {}
+  select.innerHTML = eventos.map(ev => `<option value="${ev.id}">${escaparHtml(textoEvento(ev))}</option>`).join("");
+  const elegido = eventos.find(ev => ev.id === recordado) || eventos[0];
+  select.value = elegido.id;
+  return elegido;
+}
+
+function recordarEvento(claveRecordar, id) {
+  try { if (claveRecordar) localStorage.setItem(claveRecordar, id); } catch (e) {}
+}
+
+// ---------------------------------------------------------------------
+// Normaliza el texto leído de un QR.
+// Los lectores USB "tipean" como teclado y, según el idioma de Windows,
+// algunos caracteres salen cambiados (por ejemplo, los guiones como
+// apóstrofos). Los códigos de la app son 32 letras a-f y números: si el
+// texto tiene exactamente esos 32, se reconstruye el código con sus guiones.
+// ---------------------------------------------------------------------
+function normalizarCodigoQR(texto) {
+  const crudo = String(texto || "").trim();
+  // 8-4-4-4-12 caracteres, con un separador cualquiera (o ninguno) entre bloques
+  const m = crudo.match(/^([0-9a-f]{8})[^0-9a-f]?([0-9a-f]{4})[^0-9a-f]?([0-9a-f]{4})[^0-9a-f]?([0-9a-f]{4})[^0-9a-f]?([0-9a-f]{12})$/i);
+  return m ? m.slice(1).join("-").toLowerCase() : crudo;
+}
+
+if (typeof module !== "undefined") module.exports = { normalizarCodigoQR };

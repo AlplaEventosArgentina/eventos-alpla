@@ -19,7 +19,12 @@
 
   <main>
     <h1>Envío de QR</h1>
-    <p id="nombreEvento" class="texto-suave"></p>
+    <div class="barra-evento oculto" id="barraEvento">
+      <div class="campo">
+        <label for="selectorEvento">Evento</label>
+        <select id="selectorEvento"></select>
+      </div>
+    </div>
     <div id="mensaje" class="mensaje oculto" role="status"></div>
 
     <ul class="cifras" id="cifras"></ul>
@@ -145,14 +150,22 @@
       esSuper = perfil.rol === "superusuario";
       if (!esSuper) prepararVistaAdministracion();
 
-      const { data } = await sb.from("eventos").select("id, nombre, fecha").eq("estado", "activo").maybeSingle();
-      if (!data) {
+      let activos = [];
+      try { activos = await cargarEventosActivos(); } catch (e) { activos = []; }
+      if (!activos.length) {
         mostrarMensaje("mensaje", "No hay ningún evento activo. Activá un evento para enviar los QR.", "aviso");
         document.getElementById("panelNuevo").classList.add("oculto");
       } else {
-        evento = data;
-        document.getElementById("nombreEvento").textContent =
-          data.nombre + " · " + new Date(data.fecha + "T00:00:00").toLocaleDateString("es-AR");
+        // Con varios eventos activos, los envíos se ven y se crean por evento
+        const selector = document.getElementById("selectorEvento");
+        evento = armarSelectorEvento(selector, activos, "registroqr_evento_envios");
+        document.getElementById("barraEvento").classList.remove("oculto");
+        selector.addEventListener("change", async () => {
+          evento = activos.find(ev => ev.id === selector.value);
+          recordarEvento("registroqr_evento_envios", evento.id);
+          ocultarMensaje("mensaje");
+          await actualizar();
+        });
       }
 
       await cargarConfig();

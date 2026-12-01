@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b2a41">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Puesto con lector · Eventos ALPLA Argentina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/estilos.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="js/comun.js"></script>
+  <style>
+    /* Pantalla pensada para una PC fija con lector USB, vista desde un par de metros */
+    body.puesto { background: var(--tinta); color: #fff; min-height: 100vh; overflow: hidden; }
+
+    .puesto-inicio { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+    .puesto-inicio .panel { color: var(--texto); width: 100%; max-width: 460px; }
+
+    .espera { min-height: 100vh; display: flex; flex-direction: column; padding: 28px 40px; }
+    .espera-cabecera { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .espera-cabecera .evento { font-size: 1.3rem; font-weight: 600; }
+    .espera-cabecera .puesto-nombre { color: rgba(255,255,255,.65); font-size: .95rem; }
+
+    .espera-centro { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 18px; }
+    .espera-centro .icono-lector { width: 120px; height: 120px; opacity: .9; }
+    .espera-centro .instruccion { font-size: clamp(2rem, 4.5vw, 3.4rem); font-weight: 600; line-height: 1.15; margin: 0; }
+    .espera-centro .sub { font-size: 1.25rem; color: rgba(255,255,255,.7); margin: 0; }
+    .espera-centro .contador { font-size: 1.4rem; margin-top: 8px; padding: 10px 22px; border: 2px dashed rgba(255,255,255,.3); border-radius: var(--radio); }
+    .espera-centro .contador strong { font-size: 2rem; }
+
+    .ultimos { list-style: none; margin: 0; padding: 0; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+    .ultimos li { background: rgba(255,255,255,.08); border-radius: 999px; padding: 6px 14px; font-size: .95rem; }
+    .ultimos li.ok { border-left: 4px solid #3fb08a; }
+    .ultimos li.aviso { border-left: 4px solid #e8a33a; }
+    .ultimos li.error { border-left: 4px solid #e0605a; }
+
+    .espera-pie { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .estado-lector { display: inline-flex; align-items: center; gap: 8px; font-size: 1rem; }
+    .estado-lector::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #3fb08a; box-shadow: 0 0 0 4px rgba(63,176,138,.25); }
+    .estado-lector.procesando::before { background: #e8a33a; box-shadow: 0 0 0 4px rgba(232,163,58,.25); }
+    .espera-pie .boton { background: transparent; color: rgba(255,255,255,.8); border-color: rgba(255,255,255,.35); }
+    .espera-pie .boton:hover { background: rgba(255,255,255,.1); }
+
+    /* Aviso fijo de conexión perdida: no se puede pasar por alto */
+    .sin-conexion {
+      position: fixed; left: 0; right: 0; top: 0; z-index: 60;
+      background: #a3221b; color: #fff; text-align: center; padding: 14px 20px;
+      font-size: 1.2rem; font-weight: 600;
+    }
+
+    /* Resultado: más grande que en el celular */
+    .puesto .resultado .icono { font-size: 6rem; }
+    .puesto .resultado .titulo-resultado { font-size: 2.2rem; }
+    .puesto .resultado .nombre-resultado { font-size: clamp(2.4rem, 5vw, 4rem); }
+    .puesto .resultado .dni-resultado { font-size: 2rem; }
+    .puesto .resultado .detalle-resultado { font-size: 1.5rem; max-width: 900px; }
+    .puesto .resultado .barra-tiempo { height: 10px; }
+
+    dialog { color: var(--texto); }
+  </style>
+</head>
+<body class="puesto">
+
+  <!-- ===== Antes de empezar ===== -->
+  <div class="puesto-inicio" id="pantallaInicio">
+    <section class="panel">
+      <h1>Puesto con lector</h1>
+      <p class="texto-suave">Para una PC con lector de códigos USB. Las personas acercan su QR y el ingreso se registra solo.</p>
+      <div id="mensaje" class="mensaje oculto" role="alert"></div>
+      <div class="campo">
+        <label for="eventoPuesto">Evento</label>
+        <select id="eventoPuesto"></select>
+        <span class="ayuda">Solo se aceptan los QR de este evento. Los de otros eventos se rechazan avisando de cuál son.</span>
+      </div>
+      <div class="campo">
+        <label for="puesto">Nombre de este puesto</label>
+        <input id="puesto" maxlength="40" placeholder="Ej.: Puerta principal - lector">
+        <span class="ayuda">Queda registrado en cada ingreso. Se recuerda en esta PC.</span>
+      </div>
+      <button class="boton grande" type="button" id="botonIniciar">Iniciar puesto</button>
+      <p style="margin: 16px 0 0;"><a href="inicio.html">‹ Volver al inicio</a></p>
+    </section>
+  </div>
+
+  <!-- ===== Esperando lecturas ===== -->
+  <div class="espera oculto" id="pantallaEspera">
+    <div class="espera-cabecera">
+      <span class="evento" id="nombreEvento"></span>
+      <span class="puesto-nombre" id="nombrePuesto"></span>
+    </div>
+
+    <div class="espera-centro">
+      <svg class="icono-lector" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 20V12a4 4 0 0 1 4-4h8M44 8h8a4 4 0 0 1 4 4v8M56 44v8a4 4 0 0 1-4 4h-8M20 56h-8a4 4 0 0 1-4-4v-8"/>
+        <rect x="18" y="18" width="10" height="10" rx="1"/><rect x="36" y="18" width="10" height="10" rx="1"/>
+        <rect x="18" y="36" width="10" height="10" rx="1"/><path d="M36 36h4v4M46 36v10h-6M36 46h0"/>
+      </svg>
+      <p class="instruccion">Acercá tu QR al lector</p>
+      <p class="sub">Desde el celular o impreso</p>
+      <div class="contador" id="contador">Ingresaron <strong>—</strong></div>
+      <ul class="ultimos" id="ultimos" aria-label="Últimos ingresos"></ul>
+    </div>
+
+    <div class="espera-pie">
+      <span class="estado-lector" id="estadoLector">Lector listo</span>
+      <span class="acciones">
+        <button class="boton chico" type="button" id="botonPantalla">Pantalla completa</button>
+        <button class="boton chico" type="button" id="botonSalir">Salir del puesto</button>
+      </span>
+    </div>
+  </div>
+
+  <div class="sin-conexion oculto" id="avisoConexion" role="alert">
+    Sin conexión: los QR NO se están registrando. Revisá internet.
+  </div>
+
+  <!-- ===== Resultado a pantalla completa ===== -->
+  <div id="resultado" class="resultado oculto" role="alertdialog" aria-live="assertive" aria-labelledby="tituloResultado">
+    <div class="icono" id="iconoResultado"></div>
+    <div class="titulo-resultado" id="tituloResultado"></div>
+    <div class="nombre-resultado" id="nombreResultado"></div>
+    <div class="dni-resultado" id="dniResultado"></div>
+    <div class="detalle-resultado" id="detalleResultado"></div>
+    <div class="barra-tiempo" id="barraTiempo"></div>
+  </div>
+
+  <!-- ===== Salir: pide la contraseña ===== -->
+  <dialog id="dialogoSalir">
+    <form id="formSalir" method="dialog" novalidate>
+      <h2>Salir del puesto</h2>
+      <p>Para salir, ingresá la contraseña del usuario con el que se abrió el puesto.</p>
+      <div id="mensajeSalir" class="mensaje oculto" role="alert"></div>
+      <div class="campo">
+        <label for="claveSalir">Contraseña</label>
+        <input id="claveSalir" type="password" autocomplete="current-password">
+      </div>
+      <div class="acciones">
+        <button class="boton" type="submit" value="ok">Salir</button>
+        <button class="boton secundario" type="button" id="botonCancelarSalir">Seguir en el puesto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    // =================================================================
+    // Configuración
+    // =================================================================
+    const SEGUNDOS_RESULTADO = { ok: 1.8, aviso: 3.5, error: 3.5 };  // vuelve solo a "esperando"
+    const MS_ENTRE_TECLAS = 300;        // más lento que esto = alguien tipeando a mano: se descarta
+    const MS_SIN_ENTER = 150;           // si el lector no manda Enter, se procesa tras esta pausa
+    const MS_IGNORAR_MISMO_QR = 3000;   // el mismo QR apoyado dos veces seguidas
+    const CLAVE_PUESTO = "registroqr_puesto_pc";
+    const CLAVE_EVENTO = "registroqr_evento_pc";
+    let eventosActivos = [];
+
+    let perfil = null;
+    let evento = null;
+    let activo = false;          // el puesto está escuchando el lector
+    let buffer = "";
+    let ultimaTecla = 0;
+    let temporizadorSinEnter = null;
+    const cola = [];             // lecturas pendientes de procesar
+    let procesando = false;
+    let ultimoCodigo = "", ultimoMomento = 0;
+    let temporizadorCierre = null;
+    let audio = null;
+    let bloqueoPantalla = null;
+    const ultimos = [];
+
+    // =================================================================
+    // Carga inicial
+    // =================================================================
+    (async () => {
+      perfil = await requerirSesion(["recepcion", "administracion", "superusuario"]);
+      if (!perfil) return;
+
+      try { document.getElementById("puesto").value = localStorage.getItem(CLAVE_PUESTO) || "PC con lector"; } catch (e) {}
+
+      try { eventosActivos = await cargarEventosActivos(); } catch (e) { eventosActivos = []; }
+      if (!eventosActivos.length) {
+        mostrarMensaje("mensaje", "No hay ningún evento activo. No se pueden registrar ingresos.", "aviso");
+        document.getElementById("botonIniciar").disabled = true;
+        return;
+      }
+      evento = armarSelectorEvento(document.getElementById("eventoPuesto"), eventosActivos, CLAVE_EVENTO);
+    })();
+
+    // =================================================================
+    // Iniciar y salir
+    // =================================================================
+    document.getElementById("botonIniciar").addEventListener("click", async () => {
+      const puesto = document.getElementById("puesto").value.trim() || "PC con lector";
+      try { localStorage.setItem(CLAVE_PUESTO, puesto); } catch (e) {}
+      evento = eventosActivos.find(ev => ev.id === document.getElementById("eventoPuesto").value);
+      recordarEvento(CLAVE_EVENTO, evento.id);
+      document.getElementById("nombreEvento").textContent = evento.nombre;
+      document.getElementById("nombrePuesto").textContent = puesto + " · " + perfil.nombre;
+
+      prepararSonido();                 // los navegadores exigen un clic para habilitar el sonido
+      await pantallaCompleta();
+      await mantenerPantallaEncendida();
+
+      document.getElementById("pantallaInicio").classList.add("oculto");
+      document.getElementById("pantallaEspera").classList.remove("oculto");
+      document.activeElement?.blur();
+      activo = true;
+      actualizarContador();
+    });
+
+    async function pantallaCompleta() {
+      try {
+        if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+      } catch (e) { /* el navegador no lo permitió: se sigue igual */ }
+    }
+    document.getElementById("botonPantalla").addEventListener("click", pantallaCompleta);
+    document.addEventListener("fullscreenchange", () => {
+      document.getElementById("botonPantalla").classList.toggle("oculto", !!document.fullscreenElement);
+    });
+
+    document.getElementById("botonSalir").addEventListener("click", () => {
+      activo = false;
+      document.getElementById("claveSalir").value = "";
+      ocultarMensaje("mensajeSalir");
+      document.getElementById("dialogoSalir").showModal();
+    });
+    document.getElementById("botonCancelarSalir").addEventListener("click", () => {
+      document.getElementById("dialogoSalir").close();
+    });
+    document.getElementById("dialogoSalir").addEventListener("close", () => {
+      if (!document.getElementById("pantallaEspera").classList.contains("oculto")) activo = true;
+    });
+
+    document.getElementById("formSalir").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const clave = document.getElementById("claveSalir").value;
+      const { error } = await sb.auth.signInWithPassword({ email: perfil.email, password: clave });
+      if (error) {
+        mostrarMensaje("mensajeSalir", "Contraseña incorrecta.", "error");
+        return;
+      }
+      activo = false;
+      liberarPantalla();
+      if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      location.replace("inicio.html");
+    });
+
+    // =================================================================
+    // Lectura del lector USB (se comporta como un teclado)
+    // =================================================================
+    document.addEventListener("keydown", (e) => {
+      if (!activo) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+      const ahora = performance.now();
+
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        terminarLectura();
+        return;
+      }
+      if (e.key.length !== 1) return;   // Shift, Bloq Mayús, teclas muertas, etc.
+
+      e.preventDefault();
+      // Una pausa larga entre teclas indica tipeo humano: se empieza de nuevo
+      if (ahora - ultimaTecla > MS_ENTRE_TECLAS) buffer = "";
+      ultimaTecla = ahora;
+      buffer += e.key;
+
+      // Por si el lector está configurado sin Enter final
+      clearTimeout(temporizadorSinEnter);
+      temporizadorSinEnter = setTimeout(() => {
+        if (normalizarCodigoQR(buffer) !== buffer.trim() || buffer.length >= 36) terminarLectura();
+      }, MS_SIN_ENTER);
+    });
+
+    function terminarLectura() {
+      clearTimeout(temporizadorSinEnter);
+      const texto = buffer.trim();
+      buffer = "";
+      if (texto.length < 4) return;     // ruido: un Enter suelto o una tecla perdida
+
+      const codigo = normalizarCodigoQR(texto);
+      const ahora = Date.now();
+      if (codigo === ultimoCodigo && ahora - ultimoMomento < MS_IGNORAR_MISMO_QR) return;
+      ultimoCodigo = codigo;
+      ultimoMomento = ahora;
+
+      cola.push(codigo);
+      procesarCola();
+    }
+
+    async function procesarCola() {
+      if (procesando) return;
+      procesando = true;
+      const indicador = document.getElementById("estadoLector");
+      while (cola.length) {
+        const codigo = cola.shift();
+        indicador.className = "estado-lector procesando";
+        indicador.textContent = "Verificando…";
+        const puesto = document.getElementById("puesto").value.trim() || "PC con lector";
+        const { data, error } = await sb.rpc("registrar_escaneo", { p_codigo: codigo, p_puesto: puesto, p_evento_id: evento.id });
+        if (error) {
+          marcarConexion(false);
+          mostrarResultado({ resultado: "sin_conexion" });
+        } else {
+          marcarConexion(true);
+          mostrarResultado(data);
+        }
+      }
+      indicador.className = "estado-lector";
+      indicador.textContent = "Lector listo";
+      procesando = false;
+    }
+
+    // =================================================================
+    // Resultado a pantalla completa
+    // =================================================================
+    function formatearDni(dni) {
+      return dni ? Number(dni).toLocaleString("es-AR") : "";
+    }
+    function horaCorta(iso) {
+      return iso ? new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : "";
+    }
+
+    function mostrarResultado(data) {
+      clearTimeout(temporizadorCierre);
+      if (data.llegados != null) pintarContador(data.llegados, data.total);
+
+      let clase = "error", icono = "✕", titulo = "", detalle = [];
+      const conPersona = !!data.nombre;
+
+      switch (data.resultado) {
+        case "valido":
+          clase = "ok"; icono = "✓"; titulo = "Bienvenido/a";
+          if (data.tipo === "titular") {
+            if (data.acompanante) detalle.push("Acompañante: " + nombreNatural(data.acompanante) + (data.acompanante_llego ? " (ya ingresó)" : " (todavía no llegó)"));
+          } else {
+            detalle.push("Acompañante de " + nombreNatural(data.titular) + (data.titular_llego ? " (ya ingresó)" : " (todavía no llegó)"));
+          }
+          break;
+        case "duplicado":
+          clase = "aviso"; icono = "!"; titulo = "Este QR ya ingresó";
+          detalle.push("Registrado a las " + horaCorta(data.hora_llegada) + (data.llegada_manual ? " (manual)" : ""));
+          detalle.push("Consultá con recepción.");
+          break;
+        case "anulado":
+          titulo = "Invitación anulada"; detalle.push("Consultá con recepción.");
+          break;
+        case "otro_evento":
+          titulo = "QR de otro evento";
+          if (data.evento_del_qr && data.evento_del_qr_activo) detalle.push("Este QR es de «" + data.evento_del_qr + "». Acá se registra «" + evento.nombre + "».");
+          else if (data.evento_del_qr) detalle.push("Este QR es de «" + data.evento_del_qr + "», que ya no está activo.");
+          detalle.push("Consultá con recepción.");
+          break;
+        case "inexistente":
+          titulo = "QR no válido"; detalle.push("Este código no corresponde a ninguna invitación.");
+          break;
+        case "sin_evento_activo":
+          titulo = "No hay evento activo"; detalle.push("Avisale a administración.");
+          break;
+        case "sin_conexion":
+          clase = "aviso"; icono = "⟳"; titulo = "Sin conexión";
+          detalle.push("No se pudo registrar. Revisá internet y volvé a acercar el QR.");
+          break;
+        default:
+          titulo = "Resultado desconocido";
+      }
+
+      document.getElementById("resultado").className = "resultado " + clase;
+      document.getElementById("iconoResultado").textContent = icono;
+      document.getElementById("tituloResultado").textContent = titulo;
+      document.getElementById("nombreResultado").textContent = conPersona ? nombreNatural(data.nombre) : "";
+      document.getElementById("dniResultado").textContent = conPersona ? "DNI " + formatearDni(data.dni) : "";
+      document.getElementById("detalleResultado").innerHTML = detalle.map(d => `<p>${escaparHtml(d)}</p>`).join("");
+
+      const segundos = SEGUNDOS_RESULTADO[clase];
+      const barra = document.getElementById("barraTiempo");
+      barra.style.animation = "none";
+      void barra.offsetWidth;
+      barra.style.animation = `cuenta-regresiva ${segundos}s linear forwards`;
+      temporizadorCierre = setTimeout(cerrarResultado, segundos * 1000);
+
+      agregarUltimo(data, clase);
+      avisar(clase);
+      document.getElementById("resultado").classList.remove("oculto");
+    }
+
+    function cerrarResultado() {
+      document.getElementById("resultado").classList.add("oculto");
+    }
+
+    function agregarUltimo(data, clase) {
+      const texto = (data.nombre ? nombreNatural(data.nombre) : "QR rechazado") + " · " +
+                    new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+      ultimos.unshift({ texto, clase });
+      ultimos.length = Math.min(ultimos.length, 5);
+      document.getElementById("ultimos").innerHTML =
+        ultimos.map(u => `<li class="${u.clase}">${escaparHtml(u.texto)}</li>`).join("");
+    }
+
+    // "Pérez, Juan Carlos" -> "Juan Carlos Pérez"
+    function nombreNatural(nombre) {
+      const partes = String(nombre || "").split(",");
+      return partes.length === 2 ? partes[1].trim() + " " + partes[0].trim() : String(nombre || "").trim();
+    }
+
+    // =================================================================
+    // Contador (se refresca solo por los ingresos de otros puestos)
+    // =================================================================
+    async function actualizarContador() {
+      if (!evento) return;
+      const base = () => sb.from("invitaciones").select("id", { count: "exact", head: true })
+        .eq("evento_id", evento.id).eq("anulada", false);
+      const [total, llegados] = await Promise.all([base(), base().not("hora_llegada", "is", null)]);
+      if (total.error || llegados.error) { marcarConexion(false); return; }
+      marcarConexion(true);
+      pintarContador(llegados.count, total.count);
+    }
+    function pintarContador(llegados, total) {
+      if (llegados == null || total == null) return;
+      document.getElementById("contador").innerHTML = `Ingresaron <strong>${llegados}</strong> de ${total}`;
+    }
+    setInterval(() => { if (activo) actualizarContador(); }, 30000);
+
+    // =================================================================
+    // Conexión
+    // =================================================================
+    function marcarConexion(ok) {
+      document.getElementById("avisoConexion").classList.toggle("oculto", ok && navigator.onLine);
+    }
+    window.addEventListener("offline", () => marcarConexion(false));
+    window.addEventListener("online", () => actualizarContador());
+
+    // =================================================================
+    // Sonido y pantalla encendida
+    // =================================================================
+    function prepararSonido() {
+      try {
+        if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+        if (audio.state === "suspended") audio.resume();
+      } catch (e) { audio = null; }
+    }
+    function tono(frecuencia, inicio, duracion) {
+      const osc = audio.createOscillator();
+      const vol = audio.createGain();
+      osc.frequency.value = frecuencia;
+      osc.type = "sine";
+      vol.gain.setValueAtTime(0.3, audio.currentTime + inicio);
+      vol.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + inicio + duracion);
+      osc.connect(vol).connect(audio.destination);
+      osc.start(audio.currentTime + inicio);
+      osc.stop(audio.currentTime + inicio + duracion);
+    }
+    function avisar(clase) {
+      try {
+        if (!audio) return;
+        if (clase === "ok") { tono(880, 0, 0.12); tono(1175, 0.12, 0.18); }
+        else if (clase === "aviso") { tono(660, 0, 0.15); tono(660, 0.22, 0.15); }
+        else tono(220, 0, 0.5);
+      } catch (e) { /* sin sonido */ }
+    }
+
+    async function mantenerPantallaEncendida() {
+      try { if ("wakeLock" in navigator) bloqueoPantalla = await navigator.wakeLock.request("screen"); }
+      catch (e) { bloqueoPantalla = null; }
+    }
+    function liberarPantalla() {
+      if (bloqueoPantalla) bloqueoPantalla.release().catch(() => {});
+      bloqueoPantalla = null;
+    }
+    // El bloqueo de pantalla se pierde al minimizar: se vuelve a pedir
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && activo) { mantenerPantallaEncendida(); actualizarContador(); }
+    });
+  </script>
+</body>
+</html>

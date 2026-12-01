@@ -28,6 +28,7 @@
     // "listo: false" se muestra atenuado hasta que se construya en su etapa.
     const ACCESOS = [
       { pagina: "escanear.html", titulo: "Escanear QR",        detalle: "Registrar la llegada de los invitados.",               roles: ["recepcion", "administracion", "superusuario"], listo: true  },
+      { pagina: "puesto.html",   titulo: "Puesto con lector",  detalle: "PC con lector USB: el ingreso se registra solo al acercar el QR.", roles: ["recepcion", "administracion", "superusuario"], listo: true  },
       { pagina: "invitados.html", titulo: "Invitados",         detalle: "Buscar, filtrar y ver quién llegó.",                    roles: ["recepcion", "administracion", "superusuario"], listo: true  },
       { pagina: "eventos.html",  titulo: "Eventos",            detalle: "Crear eventos e importar la planilla de invitados.",   roles: ["administracion", "superusuario"],              listo: true  },
       { pagina: "envios.html",   titulo: "Envío de QR",        detalle: "Mandar a cada empleado su QR y el de su acompañante.", roles: ["administracion", "superusuario"],              listo: true  },
@@ -42,13 +43,14 @@
 
       document.getElementById("saludo").textContent = "Hola, " + perfil.nombre.split(" ")[0];
 
-      // Evento activo (si hay)
-      const { data: evento } = await sb.from("eventos").select("nombre, fecha").eq("estado", "activo").maybeSingle();
+      // Eventos activos (puede haber varios)
+      let activos = [];
+      try { activos = await cargarEventosActivos(); } catch (e) { activos = []; }
       const avisoEvento = document.getElementById("eventoActivo");
       avisoEvento.classList.remove("oculto");
-      avisoEvento.textContent = evento
-        ? "Evento activo: " + evento.nombre + " (" + new Date(evento.fecha + "T00:00:00").toLocaleDateString("es-AR") + ")"
-        : "No hay ningún evento activo en este momento.";
+      avisoEvento.textContent = !activos.length
+        ? "No hay ningún evento activo en este momento."
+        : (activos.length === 1 ? "Evento activo: " : "Eventos activos: ") + activos.map(textoEvento).join(" · ");
 
       document.getElementById("accesos").innerHTML = ACCESOS
         .filter(a => a.roles.includes(perfil.rol))

@@ -97,16 +97,31 @@
         </div>`;
     }
 
-    function mostrarInvitacion(data) {
-      const fecha = new Date(data.evento.fecha + "T12:00:00").toLocaleDateString("es-AR",
+    function fechaEvento(ev) {
+      const fecha = new Date(ev.fecha + "T12:00:00").toLocaleDateString("es-AR",
         { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
-      document.getElementById("tituloEvento").textContent = data.evento.nombre;
-      document.getElementById("datosEvento").textContent = fecha.charAt(0).toUpperCase() + fecha.slice(1) +
-        (data.evento.lugar ? " · " + data.evento.lugar : "");
+      return fecha.charAt(0).toUpperCase() + fecha.slice(1) + (ev.lugar ? " · " + ev.lugar : "");
+    }
 
-      document.getElementById("codigos").innerHTML =
-        tarjeta(data.titular, "Empleado") +
-        (data.acompanante ? tarjeta(data.acompanante, "Acompañante") : "");
+    // Un empleado puede estar invitado a más de un evento activo: se muestran todos
+    function mostrarInvitacion(data) {
+      const lista = data.invitaciones || [];
+      const varios = lista.length > 1;
+
+      if (varios) {
+        document.getElementById("tituloEvento").textContent = "Tus invitaciones";
+        document.getElementById("datosEvento").textContent = "Estás invitado/a a " + lista.length + " eventos. Cada QR sirve solo para su evento.";
+      } else {
+        document.getElementById("tituloEvento").textContent = lista[0].evento.nombre;
+        document.getElementById("datosEvento").textContent = fechaEvento(lista[0].evento);
+      }
+
+      document.getElementById("codigos").innerHTML = lista.map(inv =>
+        (varios ? `<h2 style="margin: 24px 0 4px;">${escaparHtml(inv.evento.nombre)}</h2>
+                   <p class="texto-suave" style="margin: 0 0 8px;">${escaparHtml(fechaEvento(inv.evento))}</p>` : "") +
+        tarjeta(inv.titular, "Empleado") +
+        (inv.acompanante ? tarjeta(inv.acompanante, "Acompañante") : "")
+      ).join("");
 
       document.getElementById("panelFormulario").classList.add("oculto");
       document.getElementById("panelResultado").classList.remove("oculto");
