@@ -204,24 +204,33 @@
       armarCamposExtra();
       armarCabecera();
 
-      const { data, error } = await sb.from("eventos").select("id, nombre, fecha, estado").order("fecha", { ascending: false });
+      // Solo los eventos activos. Un evento cerrado se abre desde Eventos → Ver invitados.
+      const { data, error } = await sb.from("eventos").select("id, nombre, fecha, estado")
+        .eq("estado", "activo").order("fecha").order("nombre");
       if (error) {
         mostrarMensaje("mensaje", "No se pudieron cargar los eventos: " + error.message, "error");
         return;
       }
       eventos = data;
 
+      const pedido = new URLSearchParams(location.search).get("evento");
+      if (pedido && !eventos.some(e => e.id === pedido)) {
+        const { data: cerrado } = await sb.from("eventos").select("id, nombre, fecha, estado").eq("id", pedido).maybeSingle();
+        if (cerrado) eventos.push(cerrado);
+      }
+
       if (!eventos.length) {
-        document.getElementById("cuerpoTabla").innerHTML = "<tr><td>Todavía no hay eventos.</td></tr>";
+        document.getElementById("cuerpoTabla").innerHTML = puedeEditar
+          ? '<tr><td>No hay eventos activos. Para ver los invitados de un evento anterior, entrá a <a href="eventos.html">Eventos</a> y tocá «Ver invitados».</td></tr>'
+          : "<tr><td>No hay eventos activos en este momento.</td></tr>";
         document.getElementById("enVivo").classList.add("oculto");
         return;
       }
 
-      const pedido = new URLSearchParams(location.search).get("evento");
-      const inicial = eventos.find(e => e.id === pedido) || eventos.find(e => e.estado === "activo") || eventos[0];
+      const inicial = eventos.find(e => e.id === pedido) || eventos[0];
 
       document.getElementById("selectorEvento").innerHTML = eventos.map(e =>
-        `<option value="${e.id}">${escaparHtml(e.nombre)} (${new Date(e.fecha + "T00:00:00").toLocaleDateString("es-AR")})${e.estado === "activo" ? " · activo" : ""}</option>`
+        `<option value="${e.id}">${escaparHtml(e.nombre)} (${new Date(e.fecha + "T00:00:00").toLocaleDateString("es-AR")})${e.estado === "activo" ? "" : " · cerrado"}</option>`
       ).join("");
       document.getElementById("selectorEvento").value = inicial.id;
 
@@ -246,7 +255,13 @@
       const importar = document.getElementById("botonImportar");
       importar.classList.toggle("oculto", !(puedeEditar && activo));
       importar.href = "importar.html?evento=" + eventoActual.id + "&desde=invitados";
-      if (!activo) mostrarMensaje("mensaje", "Este evento está cerrado: la lista es solo de consulta.", "aviso");
+      if (!activo) {
+        mostrarMensaje("mensaje", "Estás viendo un evento cerrado: la lista y las cifras son solo de consulta. ", "aviso");
+        const volver = document.createElement("a");
+        volver.href = "eventos.html";
+        volver.textContent = "Volver a eventos";
+        document.getElementById("mensaje").appendChild(volver);
+      }
 
       await cargarInvitaciones();
       suscribir();
@@ -501,6 +516,7 @@
         ["Acompañantes", vigentes.length - titulares.length],
         ["Llegaron", llegaron],
         ["Faltan", vigentes.length - llegaron],
+        ["Asistencia", vigentes.length ? Math.round(llegaron * 100 / vigentes.length) + " %" : "—"],
         ["QR enviados", enviados + " / " + titulares.length]
       ];
       let html = items.map(([t, v]) => `<li><strong>${v}</strong><span>${t}</span></li>`).join("");

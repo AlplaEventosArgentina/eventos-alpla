@@ -78,6 +78,27 @@
   </main>
 
 
+  <!-- ===== Diálogo: eliminar ===== -->
+  <dialog id="dialogoEliminar">
+    <form id="formEliminar" method="dialog" novalidate>
+      <h2>Eliminar evento</h2>
+      <div class="mensaje error" style="margin-bottom: 12px;">
+        Se borra <strong>para siempre</strong> el evento con todo lo que tiene: <span id="detalleEliminar"></span>
+        No se puede deshacer.
+      </div>
+      <p class="texto-suave">Si querés conservar los datos, descargá antes un backup desde el final de esta página.</p>
+      <div id="mensajeEliminar" class="mensaje oculto" role="alert"></div>
+      <div class="campo">
+        <label for="confirmarNombre">Para confirmar, escribí el nombre del evento: <strong id="nombreEliminar"></strong></label>
+        <input id="confirmarNombre" autocomplete="off">
+      </div>
+      <div class="acciones">
+        <button class="boton peligro" type="submit" id="botonConfirmarEliminar" disabled>Eliminar definitivamente</button>
+        <button class="boton secundario" type="button" data-cerrar>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ===== Diálogo: editar ===== -->
   <dialog id="dialogoEditar">
     <form id="formEditar" method="dialog" novalidate>
@@ -152,15 +173,16 @@
           : '<span class="etiqueta gris">Cerrado</span>';
         const acciones = activo
           ? `<a class="boton chico" href="importar.html?evento=${ev.id}">Importar Excel</a>
-             <a class="boton chico secundario" href="invitados.html?evento=${ev.id}">Ver invitados</a>
+             <a class="boton chico secundario" href="invitados.html?evento=${ev.id}">Ver invitados y cifras</a>
              <button class="boton chico secundario" data-accion="editar" data-id="${ev.id}">Editar</button>
              ${esSuper
                 ? `<button class="boton chico peligro" data-accion="cerrar" data-id="${ev.id}">Cerrar</button>`
                 : `<button class="boton chico secundario" data-accion="pedir-cierre" data-id="${ev.id}">Solicitar cierre</button>`}`
-          : `<a class="boton chico secundario" href="invitados.html?evento=${ev.id}">Ver invitados</a>
+          : `<a class="boton chico secundario" href="invitados.html?evento=${ev.id}">Ver invitados y cifras</a>
              <button class="boton chico secundario" data-accion="editar" data-id="${ev.id}">Editar</button>
              ${esSuper
-                ? `<button class="boton chico secundario" data-accion="reactivar" data-id="${ev.id}">Reactivar</button>`
+                ? `<button class="boton chico secundario" data-accion="reactivar" data-id="${ev.id}">Reactivar</button>
+                   <button class="boton chico peligro" data-accion="eliminar" data-id="${ev.id}">Eliminar</button>`
                 : `<button class="boton chico secundario" data-accion="pedir-reactivacion" data-id="${ev.id}">Solicitar reactivación</button>`}`;
 
         return `
@@ -234,6 +256,17 @@
       const ev = eventos.find(x => x.id === idSeleccionado);
       ocultarMensaje("mensaje");
 
+      if (boton.dataset.accion === "eliminar") {
+        document.getElementById("nombreEliminar").textContent = ev.nombre;
+        document.getElementById("detalleEliminar").textContent =
+          ev.invitados + " invitación(es), " + ev.llegados + " ingreso(s) registrado(s), los escaneos y los envíos de QR.";
+        document.getElementById("confirmarNombre").value = "";
+        document.getElementById("botonConfirmarEliminar").disabled = true;
+        ocultarMensaje("mensajeEliminar");
+        document.getElementById("dialogoEliminar").showModal();
+        return;
+      }
+
       if (boton.dataset.accion === "editar") {
         document.getElementById("editarNombre").value = ev.nombre;
         document.getElementById("editarFecha").value = ev.fecha;
@@ -275,6 +308,32 @@
         return;
       }
       mostrarMensaje("mensaje", (cerrar ? "Evento cerrado: " : "Evento reactivado: ") + ev.nombre + ".", "ok");
+      await cargarEventos();
+    });
+
+    // -----------------------------------------------------------------
+    // Diálogo: eliminar (solo superusuario, solo eventos cerrados)
+    // -----------------------------------------------------------------
+    document.getElementById("confirmarNombre").addEventListener("input", (e) => {
+      const ev = eventos.find(x => x.id === idSeleccionado);
+      document.getElementById("botonConfirmarEliminar").disabled = !ev || e.target.value.trim() !== ev.nombre.trim();
+    });
+
+    document.getElementById("formEliminar").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ev = eventos.find(x => x.id === idSeleccionado);
+      const boton = document.getElementById("botonConfirmarEliminar");
+      boton.disabled = true;
+      const { data, error } = await sb.rpc("eliminar_evento", {
+        p_evento_id: ev.id, p_confirmacion: document.getElementById("confirmarNombre").value
+      });
+      if (error || !data.ok) {
+        mostrarMensaje("mensajeEliminar", error ? error.message : data.mensaje, "error");
+        boton.disabled = false;
+        return;
+      }
+      document.getElementById("dialogoEliminar").close();
+      mostrarMensaje("mensaje", "Evento eliminado: " + ev.nombre + " (" + data.invitaciones + " invitación(es)).", "ok");
       await cargarEventos();
     });
 
