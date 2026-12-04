@@ -112,12 +112,12 @@
         </div>
       </div>
       <div class="campo solo-super">
-        <label class="check"><input type="checkbox" id="cfgAutoservicio"> Habilitar la descarga de QR con DNI y legajo</label>
+        <label class="check"><input type="checkbox" id="cfgAutoservicio"> Habilitar la descarga de QR con DNI</label>
         <span class="ayuda" id="ayudaAutoservicio"></span>
       </div>
       <button class="boton secundario solo-super" type="button" id="botonGuardarConfig">Guardar configuración</button>
 
-      <!-- Administración: estado de la descarga con DNI y legajo, y pedido de cambio -->
+      <!-- Administración: estado de la descarga con DNI, y pedido de cambio -->
       <div class="campo solo-admin oculto">
         <p id="estadoAutoservicio" style="margin: 0 0 8px;"></p>
         <p id="linkAutoservicio" class="ayuda oculto" style="margin: 0 0 12px; font-size: .9rem;"></p>
@@ -375,7 +375,7 @@
         document.getElementById("cfgAutoservicio").checked = data.autoservicio_habilitado;
         pintarAyudaAutoservicio();
       } else {
-        document.getElementById("estadoAutoservicio").innerHTML = "Descarga de QR con DNI y legajo: " +
+        document.getElementById("estadoAutoservicio").innerHTML = "Descarga de QR con DNI: " +
           (data.autoservicio_habilitado ? '<span class="etiqueta verde">Habilitada</span>' : '<span class="etiqueta gris">Deshabilitada</span>');
         document.getElementById("botonPedirAutoservicio").textContent =
           data.autoservicio_habilitado ? "Solicitar que se deshabilite" : "Solicitar que se habilite";
@@ -404,7 +404,7 @@
       const motivo = await pedirComentario({
         titulo: habilitar ? "Solicitar habilitar la descarga" : "Solicitar deshabilitar la descarga",
         detalle: (habilitar ? "Pedirle al superusuario que habilite" : "Pedirle al superusuario que deshabilite") +
-                 " la descarga de QR con DNI y legajo.",
+                 " la descarga de QR con DNI.",
         etiqueta: "Comentario para el superusuario (opcional)",
         boton: "Enviar solicitud"
       });

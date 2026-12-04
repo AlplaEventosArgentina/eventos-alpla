@@ -30,16 +30,12 @@
   <main>
     <section class="panel" id="panelFormulario">
       <h1>Descargá tu QR</h1>
-      <p class="texto-suave">Ingresá tu DNI y tu número de legajo para ver los códigos de ingreso tuyo y de tu acompañante.</p>
+      <p class="texto-suave">Ingresá tu DNI para ver los códigos de ingreso tuyo y de tu acompañante.</p>
       <div id="mensaje" class="mensaje oculto" role="alert"></div>
       <form id="formulario" novalidate>
         <div class="campo">
           <label for="dni">DNI</label>
-          <input id="dni" inputmode="numeric" autocomplete="off" placeholder="Solo números">
-        </div>
-        <div class="campo">
-          <label for="legajo">Legajo</label>
-          <input id="legajo" autocomplete="off">
+          <input id="dni" inputmode="numeric" autocomplete="off" placeholder="Solo números, sin puntos">
         </div>
         <button class="boton grande" type="submit" id="botonBuscar">Ver mi invitación</button>
       </form>
@@ -60,16 +56,15 @@
       ocultarMensaje("mensaje");
 
       const dni = document.getElementById("dni").value.replace(/\D/g, "");
-      const legajo = document.getElementById("legajo").value.trim();
-      if (!dni || !legajo) {
-        mostrarMensaje("mensaje", "Completá tu DNI y tu legajo.", "error");
+      if (!dni) {
+        mostrarMensaje("mensaje", "Ingresá tu DNI.", "error");
         return;
       }
 
       const boton = document.getElementById("botonBuscar");
       boton.disabled = true;
       boton.textContent = "Buscando…";
-      const { data, error } = await sb.rpc("obtener_mi_invitacion", { p_dni: dni, p_legajo: legajo });
+      const { data, error } = await sb.rpc("obtener_mi_invitacion", { p_dni: dni });
       boton.disabled = false;
       boton.textContent = "Ver mi invitación";
 
@@ -126,7 +121,6 @@
       document.getElementById("panelFormulario").classList.add("oculto");
       document.getElementById("panelResultado").classList.remove("oculto");
       document.getElementById("dni").value = "";
-      document.getElementById("legajo").value = "";
     }
 
     document.getElementById("botonOtra").addEventListener("click", () => {
